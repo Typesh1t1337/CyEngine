@@ -1,12 +1,19 @@
+import asyncio
+from collections.abc import Callable
+from typing import Any, Self, TypeVar, overload
+
 from cyengine.core._router import Router
 from cyengine.core._protocol import HttpProtocol
-from cyengine.handler import HandlerFunc, chain
-from cyengine.routing import Routes
+from cyengine.handler import Handler, HandlerFunc, HandlerFunction, Middleware, chain
+from cyengine.routing import Group, Routes
 from cyengine.limits import Limits
-from cyengine.core._types import Response
-from cyengine.errors import ErrorHandlers, HTTPError, NotFound
+from cyengine.core._types import Request, Response
+from cyengine.errors import ErrorHandlerFunc, ErrorHandlers, HTTPError, NotFound
 
 from cyengine import server as _server
+
+_E = TypeVar("_E", bound=Exception)
+_ErrorF = TypeVar("_ErrorF", bound=ErrorHandlerFunc[Any])
 
 
 class App(Routes):
@@ -24,28 +31,35 @@ class App(Routes):
                 await db.close()
     """
 
-    def __init__(self, limits: Limits = None):
+    def __init__(self, limits: Limits | None = None) -> None:
         self._limits = limits if limits is not None else Limits()
-        self._routes: list = []         # (method, full path, Handler, Group | None)
-        self._middleware: list = []
+        self._routes: list[tuple[str, str, Handler, Group | None]] = []  # (method, full path, …)
+        self._middleware: list[Middleware] = []
         self._errors = ErrorHandlers()
-        self._router = None             # built in serve()
-        self._h404 = None               # 404/405 handlers, also built in serve()
-        self._h405 = None
-        self._tasks: dict = {}          # request task → handler deadline (0 — none)
-        self._timed_out: set = set()    # tasks cancelled due to handler_timeout
-        self._protocols: set = set()    # open connections
+        self._router: Router | None = None             # built in serve()
+        self._h404: HandlerFunction | None = None      # 404/405 handlers, also built in serve()
+        self._h405: HandlerFunction | None = None
+        self._tasks: dict[asyncio.Task[None], float] = {}  # request task → deadline (0 — none)
+        self._timed_out: set[asyncio.Task[Any]] = set()    # cancelled due to handler_timeout
+        self._protocols: set[HttpProtocol] = set()         # open connections
 
     # ── registration ─────────────────────────────────────────────────────────
 
-    def _add(self, methods, path, handler):
+    def _add(self, methods: list[str], path: str, handler: Handler) -> None:
         for method in methods:
             self._routes.append((method, path, handler, None))
 
-    def _group_context(self):
+    def _group_context(self) -> tuple["App", str, Group | None]:
         return self, "", None
 
-    def error_handler(self, exc_type, fn=None):
+    @overload
+    def error_handler(self, exc_type: type[_E], fn: ErrorHandlerFunc[_E]) -> Self: ...
+    @overload
+    def error_handler(self, exc_type: type[Exception],
+                      fn: None = None) -> Callable[[_ErrorF], _ErrorF]: ...
+
+    def error_handler(self, exc_type: type[Exception],
+                      fn: ErrorHandlerFunc[Any] | None = None) -> Any:
         """
         What to return to the client if a handler raises an exception of this type.
 
@@ -64,7 +78,7 @@ class App(Routes):
             self._errors.add(exc_type, fn)
             return self
 
-        def decorator(func):
+        def decorator(func: _ErrorF) -> _ErrorF:
             self._errors.add(exc_type, func)
             return func
         return decorator
@@ -80,13 +94,13 @@ class App(Routes):
 
         # OPTIONS: if a path has no handler of its own — automatic 204 + Allow response.
         # It goes through the same chain (incl. group middleware), so CORS etc. can see it.
-        async def options(request):
+        async def options(request: Request) -> Response:
             allow = ", ".join(router.allowed(request.path))
             return Response.empty(204, headers={"Allow": allow})
 
         options_wrapped = self._errors.wrap(HandlerFunc(options))
-        auto_cache: dict = {}                # one chain per set of middleware
-        by_path: dict = {}
+        auto_cache: dict[tuple[int, ...], HandlerFunction] = {}  # one chain per set of middleware
+        by_path: dict[str, list[Any]] = {}   # path → [methods, group]
         for method, path, _, group in self._routes:
             entry = by_path.setdefault(path, [set(), group])
             entry[0].add(method)
@@ -100,10 +114,10 @@ class App(Routes):
             router.add("OPTIONS", path, auto_cache[key])
 
         # 404/405 are handlers like any other: middleware and error handlers apply to them
-        async def not_found(request):
+        async def not_found(request: Request) -> Response:
             raise NotFound()
 
-        async def method_not_allowed(request):
+        async def method_not_allowed(request: Request) -> Response:
             allow = ", ".join(router.allowed(request.path))
             raise HTTPError(405, headers={"Allow": allow})
 
@@ -112,15 +126,16 @@ class App(Routes):
             setattr(self, name, chain(wrapped, self._middleware).handle)
         return router
 
-    def _make_protocol(self, loop):
-        return HttpProtocol(self._router, self, loop)
+    def _make_protocol(self, loop: asyncio.AbstractEventLoop) -> HttpProtocol:
+        # serve() builds the router before the first connection is accepted
+        return HttpProtocol(self._router, self, loop)  # type: ignore[arg-type]
 
     async def serve(self, host: str = "0.0.0.0", port: int = 8000,
-                    grace: float = 10.0):
+                    grace: float = 10.0) -> None:
         """Blocks until SIGINT/SIGTERM, then waits for in-flight requests."""
         await _server.serve(self, host, port, grace=grace)
 
-    def run(self, host: str = "0.0.0.0", port: int = 8000):
+    def run(self, host: str = "0.0.0.0", port: int = 8000) -> None:
         """Sync version of serve() — for applications with nothing to close."""
         _server.run(self, host=host, port=port)
 

@@ -12,21 +12,22 @@ headers and the browser reports a CORS error instead of the real one.
 
 import logging
 import re
+from collections.abc import Iterable
 from time import perf_counter
 
-from cyengine.core._types import Response
+from cyengine.core._types import Request, Response
 from cyengine.errors import HTTPError
-from cyengine.handler import HandlerFunc
+from cyengine.handler import Handler, HandlerFunc, Middleware
 
-log = logging.getLogger("cyengine")
+log: logging.Logger = logging.getLogger("cyengine")
 
 
 # ─── recover ─────────────────────────────────────────────────────────────────
 
-def recover(next):
+def recover(next: Handler) -> Handler:
     """HTTPError -> response with its status; any other exception -> log + 500."""
 
-    async def handle(request):
+    async def handle(request: Request) -> Response:
         try:
             return await next.handle(request)
         except HTTPError as exc:
@@ -52,7 +53,7 @@ def _default_access_logger() -> logging.Logger:
     return lg
 
 
-def access_log(logger: logging.Logger = None, level: int = logging.INFO):
+def access_log(logger: logging.Logger | None = None, level: int = logging.INFO) -> Middleware:
     """
     One line per request:
 
@@ -64,8 +65,8 @@ def access_log(logger: logging.Logger = None, level: int = logging.INFO):
     """
     lg = logger if logger is not None else _default_access_logger()
 
-    def middleware(next):
-        async def handle(request):
+    def middleware(next: Handler) -> Handler:
+        async def handle(request: Request) -> Response:
             start = perf_counter()
             try:
                 response = await next.handle(request)
@@ -80,7 +81,8 @@ def access_log(logger: logging.Logger = None, level: int = logging.INFO):
     return middleware
 
 
-def _emit(lg, level, request, status, size, start):
+def _emit(lg: logging.Logger, level: int, request: Request,
+          status: int, size: int, start: float) -> None:
     if not lg.isEnabledFor(level):
         return
     client = request.client
@@ -97,9 +99,12 @@ def _emit(lg, level, request, status, size, start):
 _DEFAULT_METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE")
 
 
-def cors(allow_origins=None, *, allow_origin_regex: str = None,
-         allow_methods=_DEFAULT_METHODS, allow_headers=None, expose_headers=(),
-         allow_credentials: bool = False, max_age: int = 600):
+def cors(allow_origins: Iterable[str] | None = None, *,
+         allow_origin_regex: str | None = None,
+         allow_methods: Iterable[str] = _DEFAULT_METHODS,
+         allow_headers: Iterable[str] | None = None,
+         expose_headers: Iterable[str] = (),
+         allow_credentials: bool = False, max_age: int = 600) -> Middleware:
     """
     CORS.
 
@@ -137,8 +142,8 @@ def cors(allow_origins=None, *, allow_origin_regex: str = None,
     def origin_value(origin: str) -> str:
         return "*" if wildcard and not allow_credentials else origin
 
-    def middleware(next):
-        async def handle(request):
+    def middleware(next: Handler) -> Handler:
+        async def handle(request: Request) -> Response:
             origin = request.header("origin")
             if not origin:
                 response = await next.handle(request)
@@ -164,7 +169,7 @@ def cors(allow_origins=None, *, allow_origin_regex: str = None,
                     h["Access-Control-Expose-Headers"] = expose
             return response
 
-        def _preflight(request, origin, allowed):
+        def _preflight(request: Request, origin: str, allowed: bool) -> Response:
             if not allowed:
                 return HTTPError(403, "CORS origin not allowed").response(request)
             h = {
@@ -189,12 +194,13 @@ def cors(allow_origins=None, *, allow_origin_regex: str = None,
     return middleware
 
 
-def _add_vary(response, value: str) -> None:
+def _add_vary(response: Response, value: str) -> None:
     """Append to Vary without overwriting what the handler set (key is case-insensitive)."""
     headers = response.headers
     for key in headers:
         if key.lower() == "vary":
-            existing = headers[key]
+            # Vary is expected to be a single string; a list value is not supported here
+            existing: str = headers[key]  # type: ignore[assignment]
             missing = [v for v in value.split(", ")
                        if v.lower() not in {p.strip().lower() for p in existing.split(",")}]
             if missing:
