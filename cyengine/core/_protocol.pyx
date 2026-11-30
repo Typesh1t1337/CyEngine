@@ -153,7 +153,9 @@ class HttpProtocol(asyncio.Protocol):
         if self._inflight == 0:
             self.close()
 
-    def data_received(self, data: bytes):
+    def data_received(self, data):
+        # no `bytes` annotation: Cython enforces it, and the Windows event loop of
+        # Python 3.11 passes a bytearray; the parser copies what it keeps
         if self._reject is not None or self._last:
             return
 
