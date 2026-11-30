@@ -1,0 +1,7 @@
+include LICENSE README.md
+recursive-include cyengine *.pyx *.pxd *.pyi py.typed
+include tests/*.py
+
+global-exclude *.c *.so
+prune benchmarks
+prune examples

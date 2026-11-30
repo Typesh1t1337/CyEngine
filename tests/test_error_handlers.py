@@ -1,6 +1,5 @@
 import asyncio
 import json
-import os
 import signal
 from contextlib import asynccontextmanager
 
@@ -45,7 +44,7 @@ async def running(configure):
     try:
         yield
     finally:
-        os.kill(os.getpid(), signal.SIGTERM)
+        signal.raise_signal(signal.SIGTERM)
         await asyncio.wait_for(task, 5)
 
 

@@ -1,7 +1,6 @@
 import asyncio
 import email.utils
 import json
-import os
 import signal
 import time
 from contextlib import asynccontextmanager
@@ -58,7 +57,7 @@ async def running(configure=lambda app: None, **limits):
     try:
         yield
     finally:
-        os.kill(os.getpid(), signal.SIGTERM)
+        signal.raise_signal(signal.SIGTERM)
         await asyncio.wait_for(task, 5)
 
 
