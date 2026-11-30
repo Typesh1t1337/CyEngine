@@ -25,9 +25,9 @@ def header_values(raw: bytes, name: str):
 # ── header injection ─────────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("value", [
-    "a\r\nSet-Cookie: evil=1",           # подмена заголовков
+    "a\r\nSet-Cookie: evil=1",           # header forgery
     "a\nX-Evil: 1",
-    "a\r\n\r\n<script>",                 # подмена тела
+    "a\r\n\r\n<script>",                 # body forgery
     "a\x00b",
 ])
 def test_crlf_and_nul_in_header_value_rejected(value):
@@ -44,7 +44,7 @@ def test_invalid_header_name_rejected(name):
 def test_injection_in_list_value_rejected_and_clean_values_pass():
     with pytest.raises(ValueError):
         Response(b"x", headers={"Set-Cookie": ["a=1", "b=2\r\nX: y"]}).render()
-    raw = Response(b"x", headers={"X-Name": "Zoë", "X-Plain": "ok"}).render()   # latin-1 допустим
+    raw = Response(b"x", headers={"X-Name": "Zoë", "X-Plain": "ok"}).render()   # latin-1 is allowed
     assert header_values(raw, "X-Plain") == ["ok"]
 
 
@@ -52,7 +52,7 @@ def test_injection_in_list_value_rejected_and_clean_values_pass():
 async def running():
     app = App()
 
-    async def evil(request):               # значение пришло «от пользователя»
+    async def evil(request):               # the value came "from the user"
         return Response.text("hi", headers={"Location": request.query.get("to", "")})
 
     async def non_latin1(request):
@@ -77,7 +77,7 @@ async def raw_get(path):
     reader, writer = await asyncio.open_connection("127.0.0.1", PORT)
     writer.write(f"GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n".encode())
     await writer.drain()
-    data = await asyncio.wait_for(reader.read(65536), 3)   # не повисает: ответ приходит
+    data = await asyncio.wait_for(reader.read(65536), 3)   # does not hang: a response arrives
     writer.close()
     return data
 
@@ -85,17 +85,17 @@ async def raw_get(path):
 def test_injection_through_handler_gives_500_not_hang_and_server_survives():
     async def main():
         async with running():
-            # %0d%0a в query декодируется в CR LF → попытка внедрить Set-Cookie
+            # %0d%0a in the query decodes to CR LF → attempt to inject Set-Cookie
             data = await raw_get("/redirect?to=/x%0d%0aSet-Cookie:%20evil=1")
             assert data.startswith(b"HTTP/1.1 500")
             assert b"evil" not in data
-            # любая ошибка сборки ответа (не latin-1) — тоже 500, а не зависшее соединение
+            # any response build error (not latin-1) is also a 500, not a hung connection
             assert (await raw_get("/cyrillic")).startswith(b"HTTP/1.1 500")
             assert (await raw_get("/ok")).startswith(b"HTTP/1.1 200")
     asyncio.run(main())
 
 
-# ── несколько значений заголовка ─────────────────────────────────────────────
+# ── multiple header values ───────────────────────────────────────────────────
 
 def test_list_value_renders_one_line_per_item():
     raw = Response(b"x", headers={"Set-Cookie": ["a=1", "b=2"], "X-One": "1"}).render()
@@ -135,7 +135,7 @@ def test_naive_expires_is_utc_and_samesite_none_needs_secure():
 def test_multiple_cookies_accumulate_and_chain():
     r = Response().set_cookie("a", "1").set_cookie("b", "2")
     assert [c.split(";")[0] for c in cookies_of(r)] == ["a=1", "b=2"]
-    r2 = Response(headers={"Set-Cookie": "legacy=1"}).set_cookie("b", "2")   # уже была строка
+    r2 = Response(headers={"Set-Cookie": "legacy=1"}).set_cookie("b", "2")   # was already a string
     assert [c.split(";")[0] for c in cookies_of(r2)] == ["legacy=1", "b=2"]
 
 
@@ -172,8 +172,8 @@ def test_request_cookies_parsing():
     assert req().cookies == {}
     assert req("a=1; b=2").cookies == {"a": "1", "b": "2"}
     assert req('a=1;b="x y"; c = 3').cookies == {"a": "1", "b": "x y", "c": "3"}
-    assert req("a=1; a=2").cookies == {"a": "1"}                  # первый побеждает
-    assert req("junk; =x; ok=1; ;").cookies == {"ok": "1"}         # мусор пропускается
-    assert req("a=b=c").cookies == {"a": "b=c"}                    # '=' в значении
+    assert req("a=1; a=2").cookies == {"a": "1"}                  # the first wins
+    assert req("junk; =x; ok=1; ;").cookies == {"ok": "1"}         # junk is skipped
+    assert req("a=b=c").cookies == {"a": "b=c"}                    # '=' in the value
     r = req("a=1")
-    assert r.cookies is r.cookies                                   # парсится один раз
+    assert r.cookies is r.cookies                                   # parsed once

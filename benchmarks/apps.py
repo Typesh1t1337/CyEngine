@@ -1,4 +1,4 @@
-"""Одинаковые приложения для сравнения. Запуск: python apps.py <variant> <port>"""
+"""Identical applications for comparison. Run: python apps.py <variant> <port>"""
 import sys
 
 PAYLOAD = {"message": "hello", "ok": True, "items": [1, 2, 3]}
@@ -17,7 +17,7 @@ def cyengine_app(variant):
     limits = Limits()
     if variant == "cy-nolimits":
         limits = Limits(None, None, None, None, None)
-    elif variant.startswith("cy-off-"):          # cy-off-<поле>: отключить один лимит
+    elif variant.startswith("cy-off-"):          # cy-off-<field>: disable one limit
         limits = Limits(**{variant[len("cy-off-"):]: None})
     app = App(limits=limits)
     if variant == "cy-recover":

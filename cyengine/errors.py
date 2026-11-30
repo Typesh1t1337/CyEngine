@@ -1,5 +1,5 @@
 """
-HTTP-ошибки: бросаешь из хендлера — фреймворк превращает в ответ.
+HTTP errors: raise one from a handler — the framework turns it into a response.
 
     async def handle(self, request):
         user = await self.db.get(request.path_params["id"])
@@ -7,8 +7,8 @@ HTTP-ошибки: бросаешь из хендлера — фреймворк
             raise NotFound("user not found")
         ...
 
-Тело ответа — JSON `{"error": <detail>}`; если клиент просит text/plain
-(и не просит application/json) — обычный текст.
+The response body is JSON `{"error": <detail>}`; if the client asks for text/plain
+(and doesn't ask for application/json) — plain text.
 """
 
 import inspect
@@ -22,13 +22,13 @@ from cyengine.handler import HandlerFunc
 
 class HTTPError(CyEngineError):
     """
-    Базовая HTTP-ошибка.
+    Base HTTP error.
 
         raise HTTPError(418, "I'm a teapot")
         raise HTTPError(429, {"retry_after": 5}, headers={"Retry-After": "5"})
 
-    detail — строка или любой JSON-сериализуемый объект;
-    по умолчанию — стандартная фраза статуса.
+    detail — a string or any JSON-serializable object;
+    defaults to the standard status phrase.
     """
 
     def __init__(self, status: int, detail=None, *, headers: dict = None):
@@ -42,7 +42,7 @@ class HTTPError(CyEngineError):
         self.headers = dict(headers) if headers else {}
 
     def response(self, request=None) -> Response:
-        """Собрать Response; формат тела выбирается по заголовку Accept."""
+        """Build a Response; the body format is chosen by the Accept header."""
         headers = dict(self.headers)
         if _wants_text(request):
             text = self.detail if isinstance(self.detail, str) \
@@ -97,9 +97,9 @@ class UnprocessableEntity(HTTPError):
 
 class RequestValidationError(HTTPError):
     """
-    422: вход не прошёл валидацию pydantic (request.parse / request.parse_query).
-    detail — список [{"type", "loc", "msg", "input"}, ...]; loc начинается с
-    источника: ("body", "age"). Формат можно заменить через app.error_handler.
+    422: input failed pydantic validation (request.parse / request.parse_query).
+    detail — a list [{"type", "loc", "msg", "input"}, ...]; loc starts with
+    the source: ("body", "age"). The format can be replaced via app.error_handler.
     """
 
     def __init__(self, errors: list):
@@ -107,7 +107,7 @@ class RequestValidationError(HTTPError):
         self.errors = errors
 
 
-# ─── Обработчики ошибок ──────────────────────────────────────────────────────
+# ─── Error handlers ──────────────────────────────────────────────────────────
 
 async def _http_error_handler(request, exc):
     return exc.response(request)
@@ -115,12 +115,12 @@ async def _http_error_handler(request, exc):
 
 class ErrorHandlers:
     """
-    Реестр «тип исключения → функция». Функция: `async def f(request, exc) -> Response`.
+    Registry "exception type → function". Function: `async def f(request, exc) -> Response`.
 
-    Выбирается самый специфичный зарегистрированный тип (по MRO исключения).
-    По умолчанию зарегистрирован только HTTPError → exc.response(request);
-    его можно переопределить. Исключение без обработчика летит дальше
-    (в recover / протокол → 500).
+    The most specific registered type is chosen (by the exception's MRO).
+    By default only HTTPError → exc.response(request) is registered;
+    it can be overridden. An exception without a handler propagates further
+    (to recover / the protocol → 500).
     """
 
     def __init__(self):
@@ -144,8 +144,8 @@ class ErrorHandlers:
         return None
 
     def wrap(self, handler):
-        """Обернуть Handler: исключение → ответ. Ставится ближе всего к хендлеру,
-        поэтому middleware видят уже готовый Response."""
+        """Wrap a Handler: exception → response. Applied closest to the handler,
+        so middleware sees a ready-made Response."""
         find = self.find
 
         async def handle(request):

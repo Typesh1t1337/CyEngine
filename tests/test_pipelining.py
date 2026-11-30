@@ -53,7 +53,7 @@ CLOSE = b"Connection: close\r\n"
 
 
 async def send(*chunks: bytes, pause=0.05) -> bytes:
-    """Отправить куски по очереди и читать, пока сервер не закроет соединение."""
+    """Send the chunks one by one and read until the server closes the connection."""
     reader, writer = await asyncio.open_connection("127.0.0.1", PORT)
     for chunk in chunks:
         writer.write(chunk)
@@ -65,7 +65,7 @@ async def send(*chunks: bytes, pause=0.05) -> bytes:
 
 
 def responses(data: bytes):
-    """[(статус, тело)] в порядке получения."""
+    """[(status, body)] in the order received."""
     out = []
     while data:
         head, _, data = data.partition(b"\r\n\r\n")
@@ -164,7 +164,7 @@ def test_keepalive_timeout_after_pipeline():
 
 
 def test_blank_line_between_requests_is_not_a_request():
-    # лишний CRLF не должен запускать read-таймаут и давать 408 на простое
+    # an extra CRLF must not start the read timeout and cause a 408 while idle
     check(get(b"/fast"), b"\r\n", expected=[FAST], read_timeout=0.2, keepalive_timeout=0.6)
 
 

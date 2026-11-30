@@ -1,6 +1,6 @@
 """
-Нагрузка через bombardier: по каждому варианту поднимает сервер в отдельном
-процессе, греет, меряет. Запуск (из корня): python benchmarks/bench.py [секунды]
+Load testing with bombardier: for each variant starts the server in a separate
+process, warms it up, measures. Run (from the root): python benchmarks/bench.py [seconds]
 """
 import json
 import os
@@ -47,7 +47,7 @@ for i, variant in enumerate(VARIANTS):
     try:
         wait_up(port)
         for path in PATHS:
-            bombard(port, path, 2)                       # прогрев
+            bombard(port, path, 2)                       # warm-up
             rps, mean, p99, ok, bad = bombard(port, path, DURATION)
             rows.append((variant, path, rps, mean, p99, bad))
             print(f"{variant:12} {path:11} {rps:9.0f} rps  mean {mean:6.2f} ms  p99 {p99:6.2f} ms  non-2xx={bad}", flush=True)

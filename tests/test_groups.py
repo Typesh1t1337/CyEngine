@@ -14,13 +14,13 @@ PORT = 8772
 
 
 def tag(name):
-    """Middleware: дописывает имя в request.state['trace'] и метит ответ."""
+    """Middleware: appends a name to request.state['trace'] and tags the response."""
     def middleware(next):
         async def handle(request):
             request.state.setdefault("trace", []).append(name)
             resp = await next.handle(request)
             resp.headers.setdefault("X-Seen", "")
-            resp.headers["X-Seen"] += name + ";"      # порядок выхода: изнутри наружу
+            resp.headers["X-Seen"] += name + ";"      # exit order: inside out
             return resp
         return HandlerFunc(handle)
     return middleware
@@ -89,7 +89,7 @@ def test_prefix_and_nested_groups():
             assert (await call("GET", "/api"))[0] == 200
             assert (await call("GET", "/api/v1/ping"))[0] == 200
             assert (await call("GET", "/plain"))[0] == 200
-            assert (await call("GET", "/users/7"))[0] == 404          # без префикса — нет
+            assert (await call("GET", "/users/7"))[0] == 404          # no prefix — no match
     asyncio.run(main())
 
 
@@ -117,12 +117,12 @@ def test_middleware_order_and_scope():
     async def main():
         async with running(configure):
             _, h, body = await call("GET", "/api/v1/x")
-            assert json.loads(body)["trace"] == ["app", "api", "v1"]    # снаружи внутрь
-            assert h["x-seen"] == "v1;api;app;"                         # и обратно
+            assert json.loads(body)["trace"] == ["app", "api", "v1"]    # outside in
+            assert h["x-seen"] == "v1;api;app;"                         # and back out
             _, h, body = await call("GET", "/api/y")
-            assert json.loads(body)["trace"] == ["app", "api"]          # v1 сюда не относится
+            assert json.loads(body)["trace"] == ["app", "api"]          # v1 does not apply here
             _, _, body = await call("GET", "/z")
-            assert json.loads(body)["trace"] == ["app"]                 # вне группы — только app
+            assert json.loads(body)["trace"] == ["app"]                 # outside the group — app only
     asyncio.run(main())
 
 
@@ -130,7 +130,7 @@ def test_group_use_after_registering_routes_still_applies():
     def configure(app):
         api = app.group("/api")
         api.handle("GET", "/x", trace)
-        api.use(tag("late"))                    # после handle — всё равно действует
+        api.use(tag("late"))                    # after handle — still applies
 
     async def main():
         async with running(configure):
@@ -172,7 +172,7 @@ def test_group_middleware_sees_errors_and_error_handlers_apply():
         async with running(configure):
             status, h, body = await call("GET", "/api/gone")
             assert status == 404 and json.loads(body) == {"custom": "gone"}
-            assert h["x-seen"] == "api;"        # middleware группы видит готовый ответ
+            assert h["x-seen"] == "api;"        # group middleware sees the ready-made response
     asyncio.run(main())
 
 
@@ -186,7 +186,7 @@ def test_auto_options_goes_through_group_middleware():
     async def main():
         async with running(configure):
             status, h, _ = await call("OPTIONS", "/api/x")
-            assert status == 204 and h["x-seen"] == "api;app;"          # цепочка группы
+            assert status == 204 and h["x-seen"] == "api;app;"          # the group's chain
             status, h, _ = await call("OPTIONS", "/z")
             assert status == 204 and h["x-seen"] == "app;"
     asyncio.run(main())
@@ -211,5 +211,5 @@ def test_invalid_prefix_rejected():
         app.group("api")
     with pytest.raises(ValueError):
         app.group("/api").group("v1")
-    app.group("")          # без префикса и "/" допустимы
+    app.group("")          # an empty prefix and "/" are allowed
     app.group("/")

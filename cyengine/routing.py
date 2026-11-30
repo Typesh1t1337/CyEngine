@@ -1,4 +1,4 @@
-"""Регистрация роутов: общий интерфейс для App и Group."""
+"""Route registration: the common interface of App and Group."""
 
 from cyengine.handler import Middleware, as_handler
 
@@ -11,15 +11,15 @@ def join_path(prefix: str, path: str) -> str:
 
 class Routes:
     """
-    Миксин: handle / get / post / ... / use / group.
-    Наследник задаёт `_middleware` (list), `_add()` и `_group_context()`.
+    Mixin: handle / get / post / ... / use / group.
+    A subclass defines `_middleware` (list), `_add()` and `_group_context()`.
     """
 
     _middleware: list
 
     def use(self, *middleware: Middleware):
-        """Первый переданный — самый внешний. Действует на все роуты (в том числе
-        зарегистрированные раньше — цепочки собираются на старте)."""
+        """The first one passed is the outermost. Applies to all routes (including
+        ones registered earlier — chains are built at startup)."""
         self._middleware.extend(middleware)
         return self
 
@@ -36,22 +36,22 @@ class Routes:
 
     def group(self, prefix: str, *middleware: Middleware) -> "Group":
         """
-        Группа роутов с общим префиксом и своими middleware.
+        Route group with a common prefix and its own middleware.
 
             api = app.group("/api/v1", auth)
             api.handle("GET", "/users/<int:id>", UserHandler(db))   # GET /api/v1/users/<id>
-            admin = api.group("/admin", require_admin)               # вложенная
+            admin = api.group("/admin", require_admin)               # nested
 
-        Порядок цепочки: middleware приложения → родительских групп → этой группы →
-        error handlers → хендлер. 404/405 внутри префикса проходят только через
-        middleware приложения: до выбора роута неизвестно, какой группе они принадлежат.
+        Chain order: application middleware → parent groups → this group →
+        error handlers → handler. 404/405 within the prefix go through application
+        middleware only: until a route is chosen, it's unknown which group they belong to.
         """
         if not isinstance(prefix, str) or (prefix not in ("", "/") and not prefix.startswith("/")):
             raise ValueError(f'group prefix must start with "/", got {prefix!r}')
         app, base, parent = self._group_context()
         return Group(app, join_path(base, prefix), parent, list(middleware))
 
-    # сахар для функций-хендлеров: @app.get("/path")
+    # sugar for function handlers: @app.get("/path")
 
     def route(self, path: str, methods: list):
         def decorator(func):
@@ -74,7 +74,7 @@ class Routes:
     def patch(self, path: str):
         return self.route(path, ["PATCH"])
 
-    # реализуют App и Group
+    # implemented by App and Group
 
     def _add(self, methods, path, handler):
         raise NotImplementedError
@@ -84,7 +84,7 @@ class Routes:
 
 
 class Group(Routes):
-    """Роуты под общим префиксом. Создаётся через app.group(...) / group.group(...)."""
+    """Routes under a common prefix. Created via app.group(...) / group.group(...)."""
 
     def __init__(self, app, prefix: str, parent, middleware: list):
         self._app = app
@@ -93,7 +93,7 @@ class Group(Routes):
         self._middleware = middleware
 
     def _all_middleware(self) -> list:
-        """Снаружи внутрь: сначала родительские группы, затем эта."""
+        """Outside in: parent groups first, then this one."""
         outer = self._parent._all_middleware() if self._parent is not None else []
         return outer + self._middleware
 

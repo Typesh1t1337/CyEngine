@@ -45,9 +45,9 @@ async def running():
     app.handle("GET", "/items", items)
     app.handle("POST", "/items", create)
     app.handle("GET", "/own", get_only_sibling)
-    app.handle("HEAD", "/own", head_own)          # свой HEAD приоритетнее
+    app.handle("HEAD", "/own", head_own)          # an explicit HEAD takes priority
     app.handle("GET", "/custom", items)
-    app.handle("OPTIONS", "/custom", opts_own)    # свой OPTIONS приоритетнее
+    app.handle("OPTIONS", "/custom", opts_own)    # an explicit OPTIONS takes priority
     app.handle("POST", "/post-only", create)
     task = asyncio.create_task(app.serve(host="127.0.0.1", port=PORT, grace=2))
     await asyncio.sleep(0.3)
@@ -83,7 +83,7 @@ def test_head_mirrors_get_without_body():
             assert h_status == g_status == 200
             assert h_headers["content-length"] == g_headers["content-length"] == str(len(BODY))
             assert h_headers["content-type"] == g_headers["content-type"]
-            assert h_headers["x-method-seen"] == "HEAD"        # middleware видит HEAD
+            assert h_headers["x-method-seen"] == "HEAD"        # middleware sees HEAD
     asyncio.run(main())
 
 
@@ -95,7 +95,7 @@ def test_head_does_not_corrupt_keepalive_stream():
             await writer.drain()
             head = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 3)
             assert head.startswith(b"HTTP/1.1 200")
-            # тела не было: следующий ответ должен начинаться чисто, а не с хвоста HEAD
+            # there was no body: the next response must start cleanly, not with HEAD's tail
             writer.write(b"GET /items HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
             await writer.drain()
             status, _, body = parse(await asyncio.wait_for(reader.read(65536), 3))
@@ -128,8 +128,8 @@ def test_auto_options():
             status, headers, body = await call("OPTIONS", "/items")
             assert status == 204 and body == b""
             assert headers["allow"] == "GET, HEAD, OPTIONS, POST"
-            assert "content-length" not in headers                 # у 204 его быть не должно
-            assert headers["x-method-seen"] == "OPTIONS"           # через middleware
+            assert "content-length" not in headers                 # a 204 must not have it
+            assert headers["x-method-seen"] == "OPTIONS"           # through middleware
             assert (await call("OPTIONS", "/missing"))[0] == 404
     asyncio.run(main())
 

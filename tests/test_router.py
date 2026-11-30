@@ -47,16 +47,16 @@ def test_conflicting_param_rejected():
 
 
 @pytest.mark.parametrize("segment", [
-    "4_2",              # подчёркивание: int("4_2") == 42
-    "%2042",            # ведущий пробел после декодирования
+    "4_2",              # underscore: int("4_2") == 42
+    "%2042",            # leading space after decoding
     "42%20",
     "4%202",
-    "+5", "-5",         # знак
-    "%D9%A4%D9%A2",     # арабо-индийские цифры «٤٢»
-    "%C2%B2",           # «²»: isdigit() True, int() падает
-    "%EF%BC%94%EF%BC%92",   # полноширинные «４２»
+    "+5", "-5",         # sign
+    "%D9%A4%D9%A2",     # Arabic-Indic digits "٤٢"
+    "%C2%B2",           # "²": isdigit() is True, int() fails
+    "%EF%BC%94%EF%BC%92",   # fullwidth "４２"
     "",
-    "9" * 5000,         # длиннее лимита цифр int() — не 500, а просто не совпадает
+    "9" * 5000,         # longer than the int() digit limit — not a 500, just no match
     "abc",
 ])
 def test_int_param_accepts_only_ascii_digits(segment):

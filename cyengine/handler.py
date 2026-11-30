@@ -1,5 +1,5 @@
 """
-Контракт хендлера — то, с чем работает фреймворк.
+The handler contract — what the framework works with.
 
     class UserHandler:
         def __init__(self, db):
@@ -9,10 +9,10 @@
             user = await self.db.get(request.path_params["id"])
             return Response.json(user)
 
-Обычная `async def f(request) -> Response` тоже подходит —
-фреймворк оборачивает её в HandlerFunc (как http.HandlerFunc в Go).
+A plain `async def f(request) -> Response` works too —
+the framework wraps it in HandlerFunc (like http.HandlerFunc in Go).
 
-Middleware — функция Handler -> Handler:
+Middleware is a function Handler -> Handler:
 
     def timing(next):
         async def handle(request):
@@ -36,7 +36,7 @@ Middleware = Callable[[Handler], Handler]
 
 
 class HandlerFunc:
-    """Адаптер: async-функция -> Handler. Без лишнего await на горячем пути."""
+    """Adapter: async function -> Handler. No extra await on the hot path."""
 
     __slots__ = ("handle",)
 
@@ -45,7 +45,7 @@ class HandlerFunc:
 
 
 def as_handler(obj) -> Handler:
-    """Привести объект к Handler. Падает на регистрации, а не на запросе."""
+    """Convert an object to a Handler. Fails at registration, not on a request."""
     handle = getattr(obj, "handle", None)
     if handle is not None and callable(handle):
         result, target = obj, handle
@@ -63,7 +63,7 @@ def as_handler(obj) -> Handler:
 
 
 def chain(handler: Handler, middleware: Iterable[Middleware]) -> Handler:
-    """Обернуть handler в middleware. Первый в списке — самый внешний."""
+    """Wrap handler in middleware. The first in the list is the outermost."""
     for mw in reversed(list(middleware)):
         handler = as_handler(mw(handler))
     return handler

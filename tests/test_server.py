@@ -79,7 +79,7 @@ def test_graceful_shutdown_finishes_inflight_and_returns():
         await asyncio.sleep(0.1)
         os.kill(os.getpid(), signal.SIGTERM)
         assert (await asyncio.wait_for(reader.read(4096), 3)).endswith(b"slow-done")
-        await asyncio.wait_for(task, 5)  # serve() вернулся, keep-alive закрыт
+        await asyncio.wait_for(task, 5)  # serve() returned, keep-alive closed
 
     asyncio.run(main())
 

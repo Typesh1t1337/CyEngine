@@ -5,10 +5,10 @@
 """
 CyFrame Router — Trie-based HTTP router.
 
-  - Статические сегменты:   /users/profile
-  - Typed параметры:        /users/<int:id>  /posts/<str:slug>
+  - Static segments:       /users/profile
+  - Typed parameters:      /users/<int:id>  /posts/<str:slug>
   - Wildcard:               /static/<path:rest>
-  - HTTP методы
+  - HTTP methods
 """
 
 
@@ -24,13 +24,13 @@ cdef int PARAM_PATH = 2 # lazy
 
 cdef inline object _coerce(int kind, str value):
     if kind == PARAM_INT:
-        # int() слишком мягкий: принимает "4_2", " 42", "+5", арабо-индийские цифры.
-        # Для id в пути допускаем только ASCII-цифры (isdigit без isascii пропустил бы "²").
+        # int() is too lenient: it accepts "4_2", " 42", "+5", Arabic-Indic digits.
+        # For an id in the path allow ASCII digits only (isdigit without isascii would let "²" pass).
         if not (value.isascii() and value.isdigit()):
             return None
         try:
             return int(value)
-        except ValueError:      # слишком длинное число: лимит цифр у int() в Python
+        except ValueError:      # number too long: Python's digit limit for int()
             return None
 
     return value
@@ -57,12 +57,12 @@ cdef class TrieNode:
         self.param_child = None
         self.param_name  = ""
         self.param_type  = PARAM_STR
-        self.handlers    = None   # None → промежуточный узел
+        self.handlers    = None   # None → intermediate node
 
 
 cdef class Router:
     """
-    Использование (Python-сторона):
+    Usage (Python side):
         router = Router()
         router.add("GET",  "/users/<int:id>", my_handler)
         router.add("POST", "/users",          create_handler)
@@ -128,7 +128,7 @@ cdef class Router:
         cdef str method_upper = method.upper()
         handler = node.handlers.get(method_upper)
         if handler is None and method_upper == "HEAD":
-            # HEAD без своего хендлера = GET (тело отбросит протокол)
+            # HEAD without its own handler = GET (the protocol drops the body)
             handler = node.handlers.get("GET")
         if handler is None:
             raise MethodNotAllowed(method, path)
@@ -136,7 +136,7 @@ cdef class Router:
         return (handler, params)
 
     cpdef list allowed(self, str path):
-        """HTTP-методы, зарегистрированные для пути (для заголовка Allow)."""
+        """HTTP methods registered for a path (for the Allow header)."""
         cdef TrieNode node = _walk(self._root, _segments(path), 0, {})
         if node is None:
             return []
@@ -160,7 +160,7 @@ cdef class Router:
     cpdef void patch(self, str path, object handler):
         self.add("PATCH", path, handler)
 
-    # ── Дебаг ────────────────────────────────────────────────────────────────
+    # ── Debug ────────────────────────────────────────────────────────────────
 
     def routes(self):
         result = []
@@ -170,8 +170,8 @@ cdef class Router:
 
 cdef TrieNode _walk(TrieNode node, list segments, int i, dict params):
     """
-    Поиск узла с откатом: статический сегмент в приоритете над параметром,
-    но если статическая ветка не привела к хэндлеру — пробуем параметр.
+    Node lookup with backtracking: a static segment takes priority over a parameter,
+    but if the static branch leads to no handler, try the parameter.
     """
     cdef TrieNode child, found
     cdef str seg
@@ -208,8 +208,8 @@ cdef TrieNode _walk(TrieNode node, list segments, int i, dict params):
 
 
 cdef list _segments(str path):
-    """Сегменты пути для матчинга: %xx декодируются ПОСЛЕ разбиения по '/',
-    поэтому %2F внутри сегмента не становится разделителем."""
+    """Path segments for matching: %xx are decoded AFTER splitting on '/',
+    so %2F inside a segment does not become a separator."""
     cdef list segs = _split_path(path)
     if "%" in path:
         segs = [unquote(s) for s in segs]

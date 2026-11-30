@@ -12,11 +12,11 @@ except ImportError:
 
 async def serve(app, host: str, port: int, backlog: int = 2048, grace: float = 10.0):
     """
-    Поднять сервер и блокироваться до SIGINT/SIGTERM.
+    Start the server and block until SIGINT/SIGTERM.
 
-    После сигнала: перестаёт принимать соединения, ждёт текущие запросы
-    (до `grace` секунд), закрывает keep-alive соединения и возвращает управление —
-    дальше в main() отрабатывает код закрытия зависимостей.
+    After the signal: stops accepting connections, waits for in-flight requests
+    (up to `grace` seconds), closes keep-alive connections and returns control —
+    the dependency cleanup code in main() runs next.
     """
     loop = asyncio.get_running_loop()
     app._router = app._build_router()
@@ -31,9 +31,9 @@ async def serve(app, host: str, port: int, backlog: int = 2048, grace: float = 1
 
     addr = server.sockets[0].getsockname()
     print(f"  cyengine  http://{addr[0]}:{addr[1]}")
-    # реальный loop, а не «установлен ли uvloop»: serve() работает в том loop, где его вызвали
+    # the actual loop, not "is uvloop installed": serve() runs in whatever loop called it
     loop_name = type(loop).__module__.split(".")[0]
-    hint = "" if loop_name == "uvloop" else "  (uvloop быстрее: uvloop.run(main()))"
+    hint = "" if loop_name == "uvloop" else "  (uvloop is faster: uvloop.run(main()))"
     print(f"  loop      {loop_name}{hint}")
     print(f"  pid       {os.getpid()}")
 
@@ -54,9 +54,9 @@ async def serve(app, host: str, port: int, backlog: int = 2048, grace: float = 1
 
 async def _sweep(app, loop):
     """
-    Один сторожевой таймер на весь сервер вместо таймеров на каждый запрос:
-    раз в `interval` проверяет дедлайны read/keep-alive у соединений и
-    handler_timeout у запросов. На горячем пути остаётся только запись числа.
+    A single watchdog timer for the whole server instead of per-request timers:
+    once per `interval` it checks read/keep-alive deadlines of connections and
+    handler_timeout of requests. The hot path only has to store a number.
     """
     lim = app._limits
     active = [t for t in (lim.read_timeout, lim.keepalive_timeout, lim.handler_timeout)
@@ -81,7 +81,7 @@ async def _shutdown(app, server, grace: float):
     for proto in list(app._protocols):
         proto.shutdown()
 
-    # цикл: у соединения с pipelining после одной задачи стартует следующая
+    # loop: on a pipelining connection, the next task starts after the previous one
     loop = asyncio.get_running_loop()
     deadline = loop.time() + grace
     while app._tasks and (left := deadline - loop.time()) > 0:
@@ -103,7 +103,7 @@ async def _shutdown(app, server, grace: float):
 
 
 def run(app, host: str = "0.0.0.0", port: int = 8000):
-    """Sync-обёртка для приложений без зависимостей, которым нужен close."""
+    """Sync wrapper for applications without dependencies that need closing."""
     coro = serve(app, host, port)
     if _UVLOOP:
         uvloop.run(coro)

@@ -107,14 +107,14 @@ def test_invalid_and_empty_json_is_400():
     asyncio.run(main())
 
 
-# ── декодирование URL ────────────────────────────────────────────────────────
+# ── URL decoding ─────────────────────────────────────────────────────────────
 
 def test_path_and_query_decoding():
     async def main():
         async with running():
             _, _, body = await request(req("GET", "/files/hello%20world"))
             assert body == b"hello world"
-            # %2F внутри сегмента — не разделитель пути
+            # %2F inside a segment is not a path separator
             status, _, body = await request(req("GET", "/files/a%2Fb"))
             assert status == 200 and body == b"a/b"
             _, _, body = await request(req("GET", "/q?q=a%20b+c&x=%D0%B0&flag"))
@@ -138,10 +138,10 @@ def test_router_decodes_after_split_and_lists_allowed():
 def test_date_header_everywhere():
     async def main():
         async with running():
-            for raw in (req("GET", "/me"),                       # обычный ответ
-                        req("GET", "/missing"),                  # 404 из цепочки
+            for raw in (req("GET", "/me"),                       # regular response
+                        req("GET", "/missing"),                  # 404 from the chain
                         req("POST", "/files/x", b"y" * 5),       # 405
-                        b"GET /me HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n"):  # 413, сырой
+                        b"GET /me HTTP/1.1\r\nContent-Length: 99999999\r\n\r\n"):  # 413, raw
                 _, headers, _ = await request(raw)
                 parsed = email.utils.parsedate_to_datetime(headers["date"])
                 assert abs(parsed.timestamp() - time.time()) < 5
@@ -149,7 +149,7 @@ def test_date_header_everywhere():
     asyncio.run(main())
 
 
-# ── 404 / 405 через цепочку ──────────────────────────────────────────────────
+# ── 404 / 405 through the chain ──────────────────────────────────────────────
 
 def test_405_has_allow_and_json_body():
     async def main():
@@ -171,7 +171,7 @@ def test_404_goes_through_middleware_and_error_handlers():
         async with running(configure):
             status, headers, body = await request(req("GET", "/missing"))
             assert status == 404 and json.loads(body) == {"nope": "/missing"}
-            assert headers["x-status-seen"] == "404"        # middleware увидел 404
+            assert headers["x-status-seen"] == "404"        # middleware saw the 404
     asyncio.run(main())
 
 

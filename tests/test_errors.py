@@ -46,13 +46,13 @@ async def running(with_recover: bool):
 
 
 async def get(path, accept=None):
-    """Возвращает (status_line, headers, body); два запроса на одном соединении."""
+    """Returns (status_line, headers, body); two requests on one connection."""
     reader, writer = await asyncio.open_connection("127.0.0.1", PORT)
     extra = f"Accept: {accept}\r\n" if accept else ""
     writer.write(f"GET {path} HTTP/1.1\r\nHost: x\r\n{extra}\r\n".encode())
     await writer.drain()
     data = await asyncio.wait_for(reader.read(65536), 3)
-    # соединение должно остаться живым — ошибка хендлера не рвёт keep-alive
+    # the connection must stay alive — a handler error does not break keep-alive
     writer.write(f"GET {path} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n{extra}\r\n".encode())
     await writer.drain()
     second = await asyncio.wait_for(reader.read(65536), 3)
@@ -94,7 +94,7 @@ def test_text_when_client_asks_for_text():
             # default detail = reason phrase
             _, _, body = await get("/plain", accept="text/plain")
             assert body == b"Forbidden"
-            # клиент просит и то и другое → JSON
+            # the client asks for both → JSON
             _, headers, _ = await get("/missing", accept="text/plain, application/json")
             assert headers["content-type"] == "application/json"
     asyncio.run(main())

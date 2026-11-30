@@ -17,7 +17,7 @@ from libc.string cimport memchr
 
 
 class CyEngineError(Exception):
-    """Базовый класс всех ошибок фреймворка."""
+    """Base class for all framework errors."""
 
 
 class RouterNotFound(CyEngineError):
@@ -35,7 +35,7 @@ class MethodNotAllowed(CyEngineError):
 
 
 cdef str _decode_qs(bytes part):
-    """%xx и '+' → символы; fast path для частей без экранирования."""
+    """%xx and '+' → characters; fast path for parts without escaping."""
     cdef str s = part.decode("utf-8", errors="replace")
     if b"%" in part or b"+" in part:
         return unquote_plus(s)
@@ -43,7 +43,7 @@ cdef str _decode_qs(bytes part):
 
 
 cdef dict _parse_cookies(str header):
-    """Cookie: a=1; b="x y" → {"a": "1", "b": "x y"}; при дубликатах побеждает первый."""
+    """Cookie: a=1; b="x y" → {"a": "1", "b": "x y"}; the first duplicate wins."""
     cdef dict result = {}
     cdef str part, k, eq, v
     for part in header.split(";"):
@@ -60,9 +60,9 @@ cdef dict _parse_cookies(str header):
 
 cdef dict _parse_query(bytes qs):
     """
-    Парсинг query string на C уровне.
+    Query string parsing at C level.
     b"foo=1&bar=2" → {"foo": "1", "bar": "2"}
-    Вызывается лениво — только если юзер обращается к request.query.
+    Called lazily — only if the user accesses request.query.
     """
     if not qs:
         return {}
@@ -85,7 +85,7 @@ cdef dict _ADAPTERS = {}
 
 
 cdef object _adapter(object model):
-    """TypeAdapter на модель — один раз, дальше из кэша."""
+    """TypeAdapter per model — created once, then served from the cache."""
     ta = _ADAPTERS.get(model)
     if ta is None:
         try:
@@ -106,7 +106,7 @@ cdef object _jsonable(object value):
 
 
 cdef object _invalid(object exc, str source):
-    """pydantic.ValidationError → RequestValidationError (422). Холодный путь."""
+    """pydantic.ValidationError → RequestValidationError (422). Cold path."""
     from cyengine.errors import RequestValidationError
     return RequestValidationError([
         {"type": e["type"], "loc": [source] + list(e["loc"]), "msg": e["msg"],
@@ -117,15 +117,15 @@ cdef object _invalid(object exc, str source):
 
 cdef bytes _dumps(object data):
     """
-    Объект → JSON bytes. dict/list — orjson; модели pydantic (и контейнеры с
-    моделями) — pydantic-core пишет прямо в bytes, без промежуточного dict.
+    Object → JSON bytes. dict/list — orjson; pydantic models (and containers
+    holding models) — pydantic-core writes straight to bytes, no intermediate dict.
     """
     cdef object ser
     if type(data) is dict or type(data) is list:
         try:
             return orjson.dumps(data)
         except TypeError:
-            from pydantic_core import to_json     # внутри есть модель
+            from pydantic_core import to_json     # there is a model inside
             return to_json(data, by_alias=True)
     ser = getattr(type(data), "__pydantic_serializer__", None)
     if ser is not None:
@@ -141,29 +141,29 @@ cdef bytes _dumps(object data):
 
 cdef class Request:
     """
-    HTTP Request — cdef класс.
+    HTTP Request — cdef class.
 
-    Поля объявлены как cdef → хранятся в C struct, не в __dict__.
-    Доступ к ним быстрее чем к атрибутам обычного Python объекта.
+    Fields are declared with cdef → stored in a C struct, not in __dict__.
+    Access is faster than to attributes of a regular Python object.
 
-    headers хранятся как dict[str, str] — decode происходит один раз
-    при парсинге в HttpProtocol, не при каждом вызове .header().
+    headers are stored as dict[str, str] — decoding happens once, during
+    parsing in HttpProtocol, not on every .header() call.
 
-    _query = None до первого обращения к .query (ленивый парсинг).
+    _query = None until .query is first accessed (lazy parsing).
     """
 
-    # публичные — доступны юзеру напрямую
+    # public — directly available to the user
     cdef public str    method
     cdef public str    path
     cdef public bytes  query_string
     cdef public dict   headers        # str → str, decoded once
     cdef public dict   path_params    # str → Any, typed by router
 
-    # приватные — инфраструктура протокола
-    cdef public object    _body       # bytes (один кусок, без копии) | bytearray
-    cdef        dict      _query      # None до первого .query
-    cdef        dict      _state      # None до первого .state
-    cdef        dict      _cookies    # None до первого .cookies
+    # private — protocol infrastructure
+    cdef public object    _body       # bytes (single chunk, no copy) | bytearray
+    cdef        dict      _query      # None until the first .query
+    cdef        dict      _state      # None until the first .state
+    cdef        dict      _cookies    # None until the first .cookies
     cdef public object    _app
     cdef public object    _transport
 
@@ -180,12 +180,12 @@ cdef class Request:
         self._app         = None
         self._transport   = None
 
-    # ── заголовки ────────────────────────────────────────────────────────────
+    # ── headers ──────────────────────────────────────────────────────────────
 
     cpdef str header(self, str name, str default=""):
         """
-        Получить заголовок по имени (case-insensitive).
-        Имена хранятся в нижнем регистре — lowercase один раз при парсинге.
+        Get a header by name (case-insensitive).
+        Names are stored in lowercase — lowercased once during parsing.
         """
         return self.headers.get(name.lower(), default)
 
@@ -194,9 +194,9 @@ cdef class Request:
     @property
     def query(self) -> dict:
         """
-        Ленивый парсинг query string.
+        Lazy query string parsing.
         /users?page=2&limit=10 → {"page": "2", "limit": "10"}
-        Парсится только при первом обращении.
+        Parsed only on first access.
         """
         if self._query is None:
             self._query = _parse_query(self.query_string)
@@ -204,16 +204,16 @@ cdef class Request:
 
     @property
     def cookies(self) -> dict:
-        """Cookie запроса: {"имя": "значение"}. Парсится при первом обращении."""
+        """Request cookies: {"name": "value"}. Parsed on first access."""
         if self._cookies is None:
             self._cookies = _parse_cookies(self.headers.get("cookie", ""))
         return self._cookies
 
-    # ── клиент ───────────────────────────────────────────────────────────────
+    # ── client ───────────────────────────────────────────────────────────────
 
     @property
     def client(self):
-        """Адрес клиента: (host, port), или None, если соединение уже закрыто."""
+        """Client address: (host, port), or None if the connection is already closed."""
         if self._transport is None:
             return None
         return self._transport.get_extra_info("peername")
@@ -223,25 +223,25 @@ cdef class Request:
     @property
     def state(self) -> dict:
         """
-        Произвольные данные запроса — для передачи из middleware в хендлер.
+        Arbitrary per-request data — for passing from middleware to the handler.
 
-            request.state["user"] = user        # в middleware
-            user = request.state["user"]        # в хендлере
+            request.state["user"] = user        # in middleware
+            user = request.state["user"]        # in the handler
         """
         if self._state is None:
             self._state = {}
         return self._state
 
-    # ── тело ─────────────────────────────────────────────────────────────────
+    # ── body ─────────────────────────────────────────────────────────────────
 
     cpdef bytes body(self):
-        """Сырое тело запроса."""
+        """Raw request body."""
         return bytes(self._body)
 
     cpdef object json(self):
         """
-        Десериализовать тело как JSON через orjson.
-        Невалидный или пустой JSON → BadRequest (400).
+        Deserialize the body as JSON with orjson.
+        Invalid or empty JSON → BadRequest (400).
         """
         try:
             return orjson.loads(self._body)
@@ -251,10 +251,10 @@ cdef class Request:
 
     cpdef object parse(self, object model):
         """
-        Тело (JSON) → экземпляр pydantic-модели (или любого типа, который понимает
-        TypeAdapter: list[Model], dict[str, int]). Парсит и валидирует за один проход
-        в Rust (validate_json): промежуточных dict/list нет, тело не копируется.
-        Не прошло → RequestValidationError (422).
+        Body (JSON) → instance of a pydantic model (or of any type TypeAdapter
+        understands: list[Model], dict[str, int]). Parses and validates in a single
+        pass in Rust (validate_json): no intermediate dict/list, the body isn't copied.
+        On failure → RequestValidationError (422).
 
             user = request.parse(CreateUser)
         """
@@ -268,7 +268,7 @@ cdef class Request:
             raise
 
     cpdef object parse_query(self, object model):
-        """Query string → модель (значения-строки приводятся к типам полей)."""
+        """Query string → model (string values are coerced to the field types)."""
         ta = _adapter(model)
         try:
             return ta.validate_python(self.query)
@@ -279,7 +279,7 @@ cdef class Request:
             raise
 
     cpdef str text(self, str encoding="utf-8"):
-        """Тело как строка. Не декодируется → BadRequest (400)."""
+        """Body as a string. If it can't be decoded → BadRequest (400)."""
         try:
             return self._body.decode(encoding)
         except (UnicodeDecodeError, LookupError):
@@ -294,7 +294,7 @@ cdef class Request:
 
 # ─── Response ────────────────────────────────────────────────────────────────
 
-# Преаллоцированные строки статусов — не аллоцируем на каждый запрос
+# Preallocated status lines — no allocation per request
 cdef dict _STATUS_LINES = {
     200: b"HTTP/1.1 200 OK\r\n",
     201: b"HTTP/1.1 201 Created\r\n",
@@ -317,7 +317,7 @@ cdef bytes _date_line = b""
 
 
 cpdef bytes date_header():
-    """Строка `Date: ...\\r\\n`; форматируется раз в секунду, а не на каждый ответ."""
+    """`Date: ...\\r\\n` line; formatted once per second, not for every response."""
     global _date_sec, _date_line
     cdef long now = <long>time.time()
     if now != _date_sec:
@@ -335,11 +335,11 @@ def _reason(int status):
 
 cdef dict _HEADER_KEYS = {}
 
-# RFC 9110 token: имя заголовка / cookie. Пробел, ':', CR, LF и т.п. недопустимы.
+# RFC 9110 token: header / cookie name. Space, ':', CR, LF, etc. are not allowed.
 _TOKEN = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
 
 
-# cookie-octet по RFC 6265: без CTL, пробела, ", запятой, ;, \\ и не-ASCII
+# cookie-octet per RFC 6265: no CTL, space, ", comma, ;, \\ or non-ASCII
 _COOKIE_VALUE_BAD = re.compile(r'[\x00-\x20",;\\\x7f-\uffff]')
 _ATTR_BAD = re.compile(r"[\x00-\x1f;\x7f]")
 
@@ -350,7 +350,7 @@ def _check_attr(str what, str value):
 
 
 cdef bytes _header_key(str name):
-    """Валидирует имя заголовка и кэширует готовую `Name: `-строку."""
+    """Validates a header name and caches the ready-made `Name: ` string."""
     if _TOKEN.fullmatch(name) is None:
         raise ValueError(f"invalid header name {name!r}")
     cdef bytes kline = name.encode("latin-1") + b": "
@@ -359,18 +359,18 @@ cdef bytes _header_key(str name):
     return kline
 
 
-cdef dict _VALUES = {}      # уже проверенные значения → bytes (application/json и т.п. повторяются)
+cdef dict _VALUES = {}      # already validated values → bytes (application/json etc. repeat)
 
 
 cdef bytes _header_value(str name, str value):
-    """CR / LF / NUL в значении = header injection (подмена заголовков и тела ответа)."""
+    """CR / LF / NUL in a value = header injection (forged headers and response body)."""
     cdef bytes vb = _VALUES.get(value)
     if vb is not None:
         return vb
     vb = value.encode("latin-1")
     if b"\r" in vb or b"\n" in vb or b"\0" in vb:
         raise ValueError(f"invalid value for header {name!r}: CR, LF and NUL are not allowed")
-    if len(_VALUES) < 256 and len(vb) <= 128:     # ограничен: уникальные значения не раздуют память
+    if len(_VALUES) < 256 and len(vb) <= 128:     # capped: unique values won't bloat memory
         _VALUES[value] = vb
     return vb
 
@@ -383,14 +383,14 @@ cdef bytes _CRLF     = b"\r\n"
 
 cdef class Response:
     """
-    HTTP Response — cdef класс.
+    HTTP Response — cdef class.
 
-    headers хранятся как dict[str, str] — encode при render(),
-    вызывается один раз на запрос.
+    headers are stored as dict[str, str] — encoded in render(),
+    which is called once per request.
     """
     cdef public int    status
     cdef public bytes  body
-    cdef public dict   headers    # str → str | list[str] (несколько строк)
+    cdef public dict   headers    # str → str | list[str] (multiple lines)
     cdef public bint   keep_alive
 
     def __cinit__(self,
@@ -406,7 +406,7 @@ cdef class Response:
     @classmethod
     def json(cls, object data, int status = 200, dict headers = None):
         """
-        Быстрый конструктор JSON ответа.
+        Fast constructor for a JSON response.
 
         Usage:
             return Response.json({"id": 1})
@@ -430,15 +430,15 @@ cdef class Response:
                    object expires = None, str path = "/", object domain = None,
                    bint secure = False, bint httponly = True, object samesite = "lax"):
         """
-        Добавить Set-Cookie (можно вызывать несколько раз — строки накапливаются).
+        Add a Set-Cookie (can be called several times — the lines accumulate).
 
             resp.set_cookie("sid", token, max_age=3600, secure=True)
 
-        Значения безопасные по умолчанию: HttpOnly и SameSite=Lax. Secure включайте
-        под HTTPS. expires — datetime (naive считается UTC). Недопустимые символы в
-        имени, значении или атрибутах → ValueError (значение с ';', пробелом, кавычкой,
-        запятой, '\\' или не-ASCII закодируйте: urllib.parse.quote).
-        Возвращает self.
+        Safe defaults: HttpOnly and SameSite=Lax. Enable Secure when serving
+        over HTTPS. expires — datetime (naive is treated as UTC). Disallowed characters
+        in the name, value or attributes → ValueError (encode a value containing ';',
+        space, quote, comma, '\\' or non-ASCII with urllib.parse.quote).
+        Returns self.
         """
         if _TOKEN.fullmatch(name) is None:
             raise ValueError(f"invalid cookie name {name!r}")
@@ -482,30 +482,30 @@ cdef class Response:
 
     def delete_cookie(self, str name, *, str path = "/", object domain = None,
                       bint secure = False, bint httponly = True, object samesite = "lax"):
-        """Удалить cookie у клиента (path и domain должны совпадать с теми, что при установке)."""
+        """Delete a cookie on the client (path and domain must match those used to set it)."""
         return self.set_cookie(name, "", max_age=0, expires=datetime(1970, 1, 1, tzinfo=timezone.utc),
                                path=path, domain=domain, secure=secure, httponly=httponly,
                                samesite=samesite)
 
     cpdef bytes render(self, bint keep_alive = True, bint head = False):
         """
-        Сериализовать в HTTP/1.1 wire-формат.
-        Вызывается один раз на запрос протоколом.
+        Serialize to the HTTP/1.1 wire format.
+        Called once per request by the protocol.
 
-        head=True (ответ на HEAD): заголовки как для GET, включая
-        Content-Length, но без тела.
+        head=True (response to HEAD): headers as for GET, including
+        Content-Length, but no body.
         """
         cdef bytearray buf
         cdef bytes     status_line
         cdef bytes     cl_header
 
-        # status line — из prealloc dict, O(1) lookup
+        # status line — from the prealloc dict, O(1) lookup
         status_line = _STATUS_LINES.get(self.status)
-        if status_line is None:      # редкий код: строку собираем (раньше собиралась всегда)
+        if status_line is None:      # rare code: build the line (it used to be built every time)
             status_line = (b"HTTP/1.1 " + str(self.status).encode() + b" "
                            + _reason(self.status) + _CRLF)
 
-        # у 1xx / 204 / 304 тела нет и Content-Length слать нельзя
+        # 1xx / 204 / 304 have no body and must not send Content-Length
         if self.status < 200 or self.status == 204 or self.status == 304:
             cl_header = b""
         else:
@@ -517,13 +517,13 @@ cdef class Response:
         buf += _CONN_KA if keep_alive else _CONN_CL
         buf += cl_header
 
-        # пользовательские заголовки; значение — str или список str (несколько строк,
-        # нужно для Set-Cookie)
+        # user headers; the value is a str or a list of str (multiple lines,
+        # needed for Set-Cookie)
         cdef str k
         cdef object v, item
         cdef bytes kline
         for k, v in self.headers.items():
-            kline = _HEADER_KEYS.get(k)      # "Content-Type" → b"Content-Type: " один раз
+            kline = _HEADER_KEYS.get(k)      # "Content-Type" → b"Content-Type: " once
             if kline is None:
                 kline = _header_key(k)
             if type(v) is str:

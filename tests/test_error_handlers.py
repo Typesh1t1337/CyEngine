@@ -24,7 +24,7 @@ async def ok(request): return Response.text("ok")
 
 
 def stamp(next):
-    """middleware видит уже готовый Response от error handler'а."""
+    """middleware sees the ready-made Response from the error handler."""
     async def handle(request):
         resp = await next.handle(request)
         resp.headers["X-Status-Seen"] = str(resp.status)
@@ -68,15 +68,15 @@ def test_custom_handler_and_most_specific_wins():
         async def gone(request, exc):
             return Response.json({"kind": "gone"}, status=410)
 
-        app.error_handler(DomainError, domain)       # функция передана аргументом
-        app.error_handler(UserGone)(gone)            # декоратор
+        app.error_handler(DomainError, domain)       # function passed as an argument
+        app.error_handler(UserGone)(gone)            # decorator
 
     async def main():
         async with running(configure):
             status, headers, body = await get("/domain")
             assert status == 400 and json.loads(body) == {"kind": "domain", "msg": "plain"}
-            assert headers["x-status-seen"] == "400"          # middleware видит ответ
-            status, _, body = await get("/gone")               # подкласс → свой handler
+            assert headers["x-status-seen"] == "400"          # middleware sees the response
+            status, _, body = await get("/gone")               # subclass → its own handler
             assert status == 410 and json.loads(body) == {"kind": "gone"}
             assert (await get("/ok"))[0] == 200
     asyncio.run(main())
@@ -118,6 +118,6 @@ def test_registration_validation():
     with pytest.raises(TypeError):
         app.error_handler("nope", fn)
     with pytest.raises(TypeError):
-        app.error_handler(int, fn)                    # не Exception
+        app.error_handler(int, fn)                    # not an Exception
     with pytest.raises(TypeError):
-        app.error_handler(DomainError, lambda r, e: None)   # не async
+        app.error_handler(DomainError, lambda r, e: None)   # not async

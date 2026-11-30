@@ -77,15 +77,15 @@ def test_access_log_lines(caplog):
     assert len(lines) == 3
     assert lines[0].startswith('127.0.0.1 "GET /hello?x=1&y=%20" 200 ')
     assert lines[0].endswith("ms") and "b " in lines[0]
-    assert '"GET /missing" 404' in lines[1]            # 404 тоже в логе
-    assert '"GET /boom" 500' in lines[2]               # необработанное исключение → 500
+    assert '"GET /missing" 404' in lines[1]            # 404 is logged too
+    assert '"GET /boom" 500' in lines[2]               # unhandled exception → 500
 
 
 def test_access_log_passes_exception_through():
     async def main():
         async with running(access_log()):
             status, _, _ = await call("GET", "/boom")
-            assert status == 500                       # access_log не глотает исключение
+            assert status == 500                       # access_log does not swallow the exception
     asyncio.run(main())
 
 
@@ -96,8 +96,8 @@ def test_cors_wildcard_default():
         async with running(cors()):
             _, h, _ = await call("GET", "/hello", Origin="https://a.com")
             assert h["access-control-allow-origin"] == "*"
-            assert "vary" not in h                      # «*» не зависит от Origin
-            _, h, _ = await call("GET", "/hello")       # не CORS-запрос
+            assert "vary" not in h                      # "*" does not depend on Origin
+            _, h, _ = await call("GET", "/hello")       # not a CORS request
             assert "access-control-allow-origin" not in h
     asyncio.run(main())
 
@@ -111,7 +111,7 @@ def test_cors_specific_origins_and_vary():
             assert h["vary"] == "Origin"
             _, h, _ = await call("GET", "/hello", Origin="https://evil.com")
             assert "access-control-allow-origin" not in h and h["vary"] == "Origin"
-            _, h, _ = await call("GET", "/hello")       # без Origin: Vary всё равно нужен
+            _, h, _ = await call("GET", "/hello")       # without Origin: Vary is still needed
             assert h["vary"] == "Origin"
     asyncio.run(main())
 
@@ -147,10 +147,10 @@ def test_cors_preflight_answered_without_handler():
             assert status == 204 and body == b""
             assert h["access-control-allow-origin"] == "https://a.com"
             assert "POST" in h["access-control-allow-methods"]
-            assert h["access-control-allow-headers"] == "content-type, x-token"   # эхо
+            assert h["access-control-allow-headers"] == "content-type, x-token"   # echo
             assert h["access-control-max-age"] == "99"
             assert "Origin" in h["vary"] and "Access-Control-Request-Method" in h["vary"]
-            assert CALLS == []                                   # хендлер не вызывался
+            assert CALLS == []                                   # handler was not called
     asyncio.run(main())
 
 
@@ -177,7 +177,7 @@ def test_plain_options_without_acrm_goes_to_router():
     async def main():
         async with running(cors(["https://a.com"])):
             status, h, _ = await call("OPTIONS", "/hello", Origin="https://a.com")
-            assert status == 204 and "GET" in h["allow"]         # автоответ OPTIONS
+            assert status == 204 and "GET" in h["allow"]         # automatic OPTIONS response
             assert h["access-control-allow-origin"] == "https://a.com"
     asyncio.run(main())
 
@@ -186,11 +186,11 @@ def test_cors_headers_on_errors_and_vary_merge():
     async def main():
         async with running(cors(["https://a.com"]), recover):
             _, h, _ = await call("GET", "/missing", Origin="https://a.com")
-            assert h["access-control-allow-origin"] == "https://a.com"      # на 404
+            assert h["access-control-allow-origin"] == "https://a.com"      # on 404
             _, h, _ = await call("GET", "/boom", Origin="https://a.com")
-            assert h["access-control-allow-origin"] == "https://a.com"      # на 500 после recover
+            assert h["access-control-allow-origin"] == "https://a.com"      # on 500 after recover
             _, h, _ = await call("GET", "/vary", Origin="https://a.com")
-            assert h["vary"] == "Accept-Encoding, Origin"                   # без дубля, без затирания
+            assert h["vary"] == "Accept-Encoding, Origin"                   # no duplicate, nothing overwritten
     asyncio.run(main())
 
 

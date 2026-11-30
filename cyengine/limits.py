@@ -5,15 +5,15 @@ from typing import Optional
 @dataclass(frozen=True)
 class Limits:
     """
-    Ограничения сервера. None — без ограничения.
+    Server limits. None — unlimited.
 
-    max_header_size    — URL + все заголовки, байт. Превышение → 431.
-    max_body_size      — тело запроса, байт. Превышение → 413 (по Content-Length
-                         ещё до чтения тела, для chunked — по мере поступления).
-    read_timeout       — секунд от первого байта запроса до полного запроса
-                         (защита от slowloris). Истёк → 408.
-    keepalive_timeout  — секунд простоя keep-alive соединения. Истёк → закрываем молча.
-    handler_timeout    — секунд на выполнение хендлера (с middleware). Истёк → 503.
+    max_header_size    — URL + all headers, bytes. Exceeded → 431.
+    max_body_size      — request body, bytes. Exceeded → 413 (by Content-Length
+                         before the body is read, for chunked — as data arrives).
+    read_timeout       — seconds from the first byte of a request to the full request
+                         (slowloris protection). Expired → 408.
+    keepalive_timeout  — idle seconds on a keep-alive connection. Expired → closed silently.
+    handler_timeout    — seconds to run the handler (with middleware). Expired → 503.
     """
 
     max_header_size: Optional[int] = 64 * 1024

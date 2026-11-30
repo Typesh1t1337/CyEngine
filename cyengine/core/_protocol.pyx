@@ -5,17 +5,17 @@
 """
 CyFrame Protocol — TCP → HTTP → handler → TCP.
 
-Цепочка на каждый запрос:
+Pipeline for each request:
   data_received → httptools (C parser) → Request → handler → Response.render() → transport.write()
 
-Ключевые решения:
-  - HttpProtocol использует __slots__ — нет __dict__, быстрый доступ к атрибутам
-  - keep-alive из коробки — один парсер на всё соединение, состояние запроса
-    сбрасывается в on_message_begin
-  - pipelining: запросы одного соединения выполняются по очереди, ответы идут
-    в порядке запросов; пока очередь не пуста, чтение из сокета приостановлено
-  - transport.write() синхронный — не await, данные уходят сразу в kernel buffer
-  - все преаллоцированные ответы (404, 405, 500) создаются один раз при импорте
+Key decisions:
+  - HttpProtocol uses __slots__ — no __dict__, fast attribute access
+  - keep-alive out of the box — one parser per connection, request state
+    is reset in on_message_begin
+  - pipelining: requests on one connection run one at a time, responses are sent
+    in request order; while the queue is not empty, socket reading is paused
+  - transport.write() is synchronous — no await, data goes straight to the kernel buffer
+  - all preallocated responses (404, 405, 500) are created once at import
 """
 
 import asyncio
@@ -33,11 +33,11 @@ from cyengine.errors import HTTPError
 log = logging.getLogger("cyengine")
 
 
-# ─── Преаллоцированные ответы на типовые ошибки ──────────────────────────────
-# Создаются один раз при импорте модуля, не на каждый запрос
+# ─── Preallocated responses for common errors ────────────────────────────────
+# Created once at module import, not on every request
 
-# Отказы уровня соединения (до/вне цепочки хендлеров): (код, фраза).
-# Тело собирается в момент отправки — чтобы в ответе был актуальный Date.
+# Connection-level rejections (before/outside the handler chain): (code, reason phrase).
+# The body is assembled at send time — so the response carries a current Date.
 
 cdef dict _HEADER_NAMES = {}
 cdef dict _METHODS = {m: m.decode() for m in
@@ -69,37 +69,37 @@ def _raw(tuple err):
 
 class HttpProtocol(asyncio.Protocol):
     """
-    asyncio.Protocol — одна инстанция на TCP соединение.
+    asyncio.Protocol — one instance per TCP connection.
 
-    Почему не cdef класс:
-      asyncio требует наследования от Protocol — Python класс.
-      Компенсируем через __slots__ и минимум Python объектов на горячем пути.
+    Why not a cdef class:
+      asyncio requires subclassing Protocol — a Python class.
+      We compensate with __slots__ and a minimum of Python objects on the hot path.
 
-    Жизненный цикл:
+    Lifecycle:
       connection_made → [data_received]* → connection_lost
-      on_message_begin → ... → on_message_complete = один HTTP запрос;
-      в одном пакете может быть несколько запросов или только часть одного
+      on_message_begin → ... → on_message_complete = one HTTP request;
+      one packet may hold several requests or only part of one
     """
 
     __slots__ = (
-        "_transport",   # asyncio.Transport — пишем байты сюда
+        "_transport",   # asyncio.Transport — bytes are written here
         "_parser",      # httptools.HttpRequestParser
-        "_request",     # Request, который сейчас принимается
-        "_url",         # URL текущего запроса (парсер отдаёт его кусками)
-        "_queue",       # принятые запросы, ждущие своей очереди (None, пока их не было)
-        "_last",        # True — новые запросы с этого соединения не принимаются
-        "_router",      # Router из App
-        "_app",         # App — для доступа к пулам и провайдерам
-        "_loop",        # event loop — для create_task / call_later
-        "_deadline",    # loop.time(), когда сработает read/keep-alive таймаут (0 — нет)
+        "_request",     # Request currently being received
+        "_url",         # URL of the current request (the parser delivers it in chunks)
+        "_queue",       # received requests waiting their turn (None until there are any)
+        "_last",        # True — no new requests are accepted from this connection
+        "_router",      # Router from App
+        "_app",         # App — for access to pools and providers
+        "_loop",        # event loop — for create_task / call_later
+        "_deadline",    # loop.time() when the read/keep-alive timeout fires (0 — none)
         "_deadline_kind",  # _DL_IDLE / _DL_READ
-        "_inflight",    # запросов в обработке на этом соединении (0 или 1)
-        "_receiving",   # True, пока текущий запрос принят не полностью
-        "_reject",      # готовый ответ-отказ (413/431/...) → закрыть соединение
+        "_inflight",    # requests being processed on this connection (0 or 1)
+        "_receiving",   # True until the current request is fully received
+        "_reject",      # pending rejection response (413/431/...) → close the connection
         "_headers_done",
-        "_hdr_bytes",   # размер URL + заголовков (по колбэкам парсера)
-        "_recv_bytes",  # байт получено до конца заголовков
-        "_completed",   # True, если в текущем пакете закончился хотя бы один запрос
+        "_hdr_bytes",   # size of URL + headers (as reported by parser callbacks)
+        "_recv_bytes",  # bytes received before the end of headers
+        "_completed",   # True if at least one request ended within the current packet
         "_max_header", "_max_body",
         "_read_timeout", "_keepalive_timeout", "_handler_timeout",
     )
@@ -148,7 +148,7 @@ class HttpProtocol(asyncio.Protocol):
             self._transport.close()
 
     def shutdown(self):
-        """Остановка сервера: доделать принятые запросы и закрыть соединение."""
+        """Server shutdown: finish accepted requests and close the connection."""
         self._last = True
         if self._inflight == 0:
             self.close()
@@ -161,16 +161,16 @@ class HttpProtocol(asyncio.Protocol):
         try:
             self._parser.feed_data(data)
         except httptools.HttpParserUpgrade:
-            pass           # запрос уже обработан в on_message_complete
+            pass           # the request was already handled in on_message_complete
         except httptools.HttpParserError:
-            # после последнего запроса (Connection: close) хвост просто игнорируется
+            # after the last request (Connection: close) trailing data is simply ignored
             if not self._last:
                 self._fail(self._reject or _E400)
             return
 
         if (self._reject is None and self._receiving and not self._headers_done
                 and not self._completed and self._max_header is not None):
-            # заголовки ещё не закончились — парсер копит байты без колбэков
+            # headers are not finished yet — the parser buffers bytes without callbacks
             self._recv_bytes += len(data)
             if self._recv_bytes > self._max_header:
                 self._reject = _E431
@@ -178,9 +178,9 @@ class HttpProtocol(asyncio.Protocol):
         if self._reject is not None:
             self._fail(self._reject)
         elif self._queue:
-            self._deadline = 0.0       # чтение на паузе — клиент не виноват в задержке
+            self._deadline = 0.0       # reading is paused — the delay is not the client's fault
 
-    # ── httptools callbacks (вызываются синхронно из feed_data) ──────────────
+    # ── httptools callbacks (called synchronously from feed_data) ────────────
 
     def on_message_begin(self):
         self._request = Request()
@@ -188,7 +188,7 @@ class HttpProtocol(asyncio.Protocol):
         self._headers_done = False
         self._hdr_bytes    = 0
         self._recv_bytes   = 0
-        # первый байт нового запроса: простой закончился, пошёл read-таймаут
+        # first byte of a new request: idle time is over, the read timeout starts
         self._receiving = True
         self._arm(self._read_timeout, _DL_READ)
 
@@ -199,7 +199,7 @@ class HttpProtocol(asyncio.Protocol):
         if self._max_header is not None and self._hdr_bytes > self._max_header:
             self._reject = _E431
             return
-        # URL, разрезанный между пакетами, приходит несколькими вызовами
+        # a URL split across packets arrives in several calls
         self._url = url if not self._url else self._url + url
 
     def on_header(self, name: bytes, value: bytes):
@@ -209,11 +209,11 @@ class HttpProtocol(asyncio.Protocol):
         if self._max_header is not None and self._hdr_bytes > self._max_header:
             self._reject = _E431
             return
-        # имена заголовков повторяются от запроса к запросу — кэш вместо decode+lower
+        # header names repeat from request to request — cache instead of decode+lower
         key = _HEADER_NAMES.get(name)
         if key is None:
             key = name.decode("latin-1").lower()
-            if len(_HEADER_NAMES) < 512:      # ограничен: клиент не раздует память
+            if len(_HEADER_NAMES) < 512:      # capped: a client cannot bloat memory
                 _HEADER_NAMES[name] = key
         self._request.headers[key] = value.decode("latin-1")
 
@@ -227,7 +227,7 @@ class HttpProtocol(asyncio.Protocol):
             decoded = url.decode("ascii", errors="replace")
             idx = decoded.index("?")
             req.path         = decoded[:idx]
-            req.query_string = url[idx + 1:]   # bytes — парсится лениво
+            req.query_string = url[idx + 1:]   # bytes — parsed lazily
         else:
             req.path = url.decode("ascii", errors="replace")
 
@@ -255,7 +255,7 @@ class HttpProtocol(asyncio.Protocol):
         req = self._request
         cur = req._body
         if not cur:
-            req._body = body                 # единственный кусок — без копии
+            req._body = body                 # single chunk — no copy
         elif type(cur) is bytes:
             buf = bytearray(cur)
             buf += body
@@ -268,9 +268,9 @@ class HttpProtocol(asyncio.Protocol):
             return
         cdef bint keep_alive = self._parser.should_keep_alive()
         if self._parser.should_upgrade():
-            # Upgrade/CONNECT не поддерживаются: отвечаем как на обычный запрос и
-            # закрываем. Тело такого запроса парсер не читает — это отказ, а не
-            # вызов хендлера с пустым телом.
+            # Upgrade/CONNECT are not supported: respond as to a regular request and
+            # close. The parser does not read the body of such a request — that is a
+            # rejection, not a handler call with an empty body.
             headers = self._request.headers
             if ("transfer-encoding" in headers
                     or headers.get("content-length", "0") != "0"):
@@ -285,26 +285,26 @@ class HttpProtocol(asyncio.Protocol):
         if self._inflight == 0:
             self._start(self._request, keep_alive)
             return
-        # предыдущий запрос ещё обрабатывается — встаём в очередь
+        # the previous request is still being processed — join the queue
         if self._queue is None:
             self._queue = deque()
         if not self._queue and self._transport is not None:
             self._transport.pause_reading()
         self._queue.append((self._request, keep_alive))
 
-    # ── обработка запроса ────────────────────────────────────────────────────
+    # ── request processing ───────────────────────────────────────────────────
 
     async def _handle(self, request, bint keep_alive):
         """
-        Горячий путь каждого запроса.
-        Роутинг → хэндлер → сериализация → write.
+        Hot path of every request.
+        Routing → handler → serialization → write.
         """
         cdef object  handler, response
         cdef dict    params
 
         try:
-            # роутинг; 404/405 — обычные хендлеры (бросают HTTPError), поэтому
-            # проходят через middleware и error handlers, keep-alive сохраняется
+            # routing; 404/405 are regular handlers (they raise HTTPError), so they
+            # go through middleware and error handlers, and keep-alive is preserved
             try:
                 handler, params = self._router.match(request.method, request.path)
             except RouterNotFound:
@@ -312,18 +312,18 @@ class HttpProtocol(asyncio.Protocol):
             except MethodNotAllowed:
                 handler, params = self._app._h405, {}
 
-            # прокидываем контекст в request
+            # pass the context into the request
             request.path_params = params
             request._app        = self._app
             request._transport  = self._transport
 
-            # handler — bound `handle` хендлера, уже обёрнутый в middleware
+            # handler — the handler's bound `handle`, already wrapped in middleware
             try:
                 response = await handler(request)
             except asyncio.CancelledError:
                 task = asyncio.current_task()
                 if task not in self._app._timed_out:
-                    raise                      # отмена при остановке сервера
+                    raise                      # cancelled because the server is stopping
                 self._app._timed_out.discard(task)
                 task.uncancel()
                 log.warning("handler timeout (%ss) in %s %s",
@@ -331,7 +331,7 @@ class HttpProtocol(asyncio.Protocol):
                 self._write(_raw(_E503), keep_alive=False)
                 return
             except HTTPError as exc:
-                # ожидаемая ошибка из хендлера — обычный ответ, соединение живо
+                # expected error from the handler — a normal response, connection stays open
                 response = exc.response(request)
             except Exception:
                 log.exception("unhandled error in %s %s", request.method, request.path)
@@ -347,23 +347,23 @@ class HttpProtocol(asyncio.Protocol):
             try:
                 raw = response.render(keep_alive, request.method == "HEAD")
             except Exception:
-                # невалидный заголовок (CR/LF, не latin-1, плохое имя): не оставляем клиента без ответа
+                # invalid header (CR/LF, not latin-1, bad name): don't leave the client without a response
                 log.exception("invalid response for %s %s", request.method, request.path)
                 self._write(_raw(_E500), keep_alive=False)
                 return
             self._write(raw, keep_alive)
         except asyncio.CancelledError:
-            self.close()           # остановка сервера: очередь не выполняем
+            self.close()           # server shutdown: queued requests are not executed
             raise
         finally:
             self._finish()
 
-    # ── очередь запросов ─────────────────────────────────────────────────────
+    # ── request queue ────────────────────────────────────────────────────────
 
     def _start(self, request, bint keep_alive):
         self._inflight += 1
         task = self._loop.create_task(self._handle(request, keep_alive))
-        # дедлайн хендлера лежит в словаре; отменяет его sweeper (server.py)
+        # the handler deadline is stored in a dict; the sweeper (server.py) cancels it
         self._app._tasks[task] = (
             self._loop.time() + self._handler_timeout
             if self._handler_timeout is not None else 0.0
@@ -371,11 +371,11 @@ class HttpProtocol(asyncio.Protocol):
         task.add_done_callback(self._task_done)
 
     def _finish(self):
-        """Ответ на текущий запрос отправлен — решаем, что дальше."""
+        """The response to the current request is sent — decide what comes next."""
         self._inflight -= 1
         transport = self._transport
         if transport is None or transport.is_closing():
-            self._queue = None     # после Connection: close ничего не выполняем
+            self._queue = None     # after Connection: close nothing else is executed
             return
         if self._queue:
             request, keep_alive = self._queue.popleft()
@@ -385,7 +385,7 @@ class HttpProtocol(asyncio.Protocol):
                 if self._receiving and self._reject is None:
                     self._arm(self._read_timeout, _DL_READ)
         elif self._reject is not None:
-            self._write(_raw(self._reject), keep_alive=False)   # отложенный отказ
+            self._write(_raw(self._reject), keep_alive=False)   # deferred rejection
         elif self._last:
             transport.close()
         elif not self._receiving:
@@ -400,16 +400,16 @@ class HttpProtocol(asyncio.Protocol):
         if not keep_alive:
             self._transport.close()
 
-    # ── таймеры и отказы ─────────────────────────────────────────────────────
+    # ── timers and rejections ────────────────────────────────────────────────
 
     def _task_done(self, task):
         self._app._tasks.pop(task, None)
-        self._app._timed_out.discard(task)    # отмену могли не успеть доставить
+        self._app._timed_out.discard(task)    # the cancellation may not have been delivered
         if task.cancelled():
-            self.close()    # отменён до старта — ответа не будет, _finish не вызывался
+            self.close()    # cancelled before start — no response, _finish was never called
 
     def _arm(self, delay, int kind):
-        """Дедлайн — просто число; таймеров на запрос нет, проверяет sweeper."""
+        """A deadline is just a number; no per-request timers, the sweeper checks it."""
         if delay is None:
             self._deadline = 0.0
         else:
@@ -420,19 +420,19 @@ class HttpProtocol(asyncio.Protocol):
         self._arm(self._keepalive_timeout, _DL_IDLE)
 
     def _check_deadline(self, double now):
-        """Вызывается sweeper'ом раз в интервал."""
+        """Called by the sweeper once per interval."""
         if self._deadline == 0.0 or now < self._deadline:
             return
         self._deadline = 0.0
         if self._deadline_kind == _DL_READ:
-            self._fail(_E408)                      # запрос не дочитан (slowloris)
+            self._fail(_E408)                      # request not fully read (slowloris)
         elif self._inflight == 0 and not self._receiving:
-            self.close()                           # keep-alive простаивает
+            self.close()                           # idle keep-alive connection
 
     def _fail(self, tuple err):
         """
-        Отправить отказ и закрыть соединение; дальше данные игнорируются.
-        Если предыдущие запросы ещё без ответа, отказ уйдёт после них (_finish).
+        Send a rejection and close the connection; further data is ignored.
+        If earlier requests are still unanswered, it is sent after them (_finish).
         """
         self._deadline = 0.0
         self._reject = err

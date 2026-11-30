@@ -1,5 +1,5 @@
 """
-Стоимость стадий горячего пути в µs/запрос, без сети. Запуск (из корня):
+Cost of hot path stages in µs/request, without networking. Run (from the root):
     PYTHONPATH=. python benchmarks/stages.py
 """
 import asyncio
@@ -60,7 +60,7 @@ async def main():
 
     results = {}
 
-    # ── полный цикл пачками по B соединений на итерацию loop (как под нагрузкой) ─
+    # ── full cycle in batches of B connections per loop iteration (as under load) ───
     B = 64
 
     async def full(n):
@@ -85,7 +85,7 @@ async def main():
     await full(6400)
     results["FULL cycle (data_received→write)"] = await full(N)
 
-    # ── пол asyncio: create_task + пустая корутина, пачками ──────────────────
+    # ── asyncio floor: create_task + empty coroutine, in batches ─────────────
     async def noop():
         pass
 
@@ -101,7 +101,7 @@ async def main():
     await floor(6400)
     results["  asyncio floor (create_task, noop)"] = await floor(N)
 
-    # ── парсинг: наш протокол vs пустой httptools ────────────────────────────
+    # ── parsing: our protocol vs bare httptools ──────────────────────────────
     class Dummy:
         def on_url(self, u): pass
         def on_header(self, n, v): pass
@@ -112,7 +112,7 @@ async def main():
     results["  httptools floor (empty callbacks)"] = per_call(
         lambda: httptools.HttpRequestParser(d).feed_data(REQ))
 
-    class P(HttpProtocol):                      # без create_task на message_complete
+    class P(HttpProtocol):                      # no create_task on message_complete
         def on_message_complete(self):
             pass
 
@@ -126,7 +126,7 @@ async def main():
     resp = Response.json({"id": 42})
     results["  response.render()"] = per_call(lambda: resp.render(True, False))
 
-    # ── хендлер через middleware+error-wrap (без создания задач) ─────────────
+    # ── handler through middleware+error-wrap (without creating tasks) ───────
     req = Request()
     req.path_params = params
 

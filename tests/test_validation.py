@@ -37,7 +37,7 @@ def req(body=b"", query=b""):
     return r
 
 
-# ── вход ─────────────────────────────────────────────────────────────────────
+# ── input ────────────────────────────────────────────────────────────────────
 
 def test_parse_body_into_model():
     user = req(b'{"name": "Ann", "age": 30}').parse(CreateUser)
@@ -71,7 +71,7 @@ def test_parse_missing_field_and_broken_json():
 def test_parse_query():
     q = req(query=b"page=2&limit=5").parse_query(Pagination)
     assert (q.page, q.limit) == (2, 5)
-    assert req().parse_query(Pagination).limit == 10                      # дефолты
+    assert req().parse_query(Pagination).limit == 10                      # defaults
     with pytest.raises(RequestValidationError) as e:
         req(query=b"limit=500").parse_query(Pagination)
     assert e.value.errors[0]["loc"] == ["query", "limit"]
@@ -83,7 +83,7 @@ def test_body_is_not_copied_for_single_chunk():
     assert r.body() is body and r._body is body
 
 
-# ── выход ────────────────────────────────────────────────────────────────────
+# ── output ───────────────────────────────────────────────────────────────────
 
 def test_response_json_model_uses_aliases_and_native_types():
     p = Profile(userId=7, created=datetime.date(2026, 1, 2))
@@ -95,11 +95,11 @@ def test_response_json_containers_with_models_and_plain_data():
     p = Profile(userId=1, created=datetime.date(2026, 1, 2))
     assert json.loads(Response.json([p, p]).body)[1]["userId"] == 1          # list[Model]
     assert json.loads(Response.json({"profile": p, "n": 1}).body)["profile"]["userId"] == 1
-    assert Response.json({"a": 1, "b": [1, 2]}).body == b'{"a":1,"b":[1,2]}'  # без pydantic
+    assert Response.json({"a": 1, "b": [1, 2]}).body == b'{"a":1,"b":[1,2]}'  # without pydantic
     assert Response.json("text").body == b'"text"'
 
 
-# ── через сервер ─────────────────────────────────────────────────────────────
+# ── through the server ───────────────────────────────────────────────────────
 
 async def create(request):
     user = request.parse(CreateUser)
@@ -133,7 +133,7 @@ async def post(chunks, accept=None):
     for c in chunks[1:]:
         writer.write(c)
         await writer.drain()
-        await asyncio.sleep(0.05)         # разные TCP-сегменты → несколько on_body
+        await asyncio.sleep(0.05)         # different TCP segments → several on_body calls
     data = await asyncio.wait_for(reader.read(65536), 3)
     writer.close()
     return parse_http(data)
@@ -145,7 +145,7 @@ def test_end_to_end_valid_invalid_and_chunked_body():
             status, body = await post([None, b'{"name": "Ann", "age": 30}'])
             assert status == 201 and json.loads(body) == {"name": "Ann", "age": 30}
 
-            # тело двумя кусками (путь bytes → bytearray) даёт тот же результат
+            # body in two chunks (bytes → bytearray path) gives the same result
             status, body = await post([None, b'{"name": "An', b'n", "age": 30}'])
             assert status == 201 and json.loads(body)["name"] == "Ann"
 

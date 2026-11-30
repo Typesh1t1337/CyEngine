@@ -55,7 +55,7 @@ def test_body_within_limit_ok():
 def test_body_over_limit_413_by_content_length():
     async def main():
         async with running(max_body_size=100):
-            # тело не дочитывается: отказ приходит сразу по заголовку
+            # the body is not read to the end: rejected right away based on the header
             raw = (b"POST /echo HTTP/1.1\r\nHost: x\r\nContent-Length: 101\r\n\r\n")
             assert (await exchange(raw)).startswith(b"HTTP/1.1 413")
     asyncio.run(main())
@@ -83,7 +83,7 @@ def test_header_over_limit_431():
 def test_unterminated_header_431():
     async def main():
         async with running(max_header_size=512):
-            raw = b"GET /slow HTTP/1.1\r\nX-Big: " + b"a" * 2000   # без CRLF
+            raw = b"GET /slow HTTP/1.1\r\nX-Big: " + b"a" * 2000   # no CRLF
             assert (await exchange(raw)).startswith(b"HTTP/1.1 431")
     asyncio.run(main())
 
@@ -92,7 +92,7 @@ def test_slowloris_408():
     async def main():
         async with running(read_timeout=0.3):
             reader, writer = await asyncio.open_connection("127.0.0.1", PORT)
-            writer.write(b"GET /slow HTTP/1.1\r\nHost: x\r\n")   # заголовки не закончены
+            writer.write(b"GET /slow HTTP/1.1\r\nHost: x\r\n")   # headers not finished
             await writer.drain()
             data = await asyncio.wait_for(reader.read(65536), 3)
             assert data.startswith(b"HTTP/1.1 408")

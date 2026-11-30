@@ -1,4 +1,4 @@
-"""Вход/выход через pydantic-core vs «обычный» путь через dict. PYTHONPATH=. python benchmarks/validation.py"""
+"""Input/output via pydantic-core vs the "regular" route through dict. PYTHONPATH=. python benchmarks/validation.py"""
 import time
 import tracemalloc
 
@@ -53,15 +53,15 @@ r._body = BODY
 user = User.model_validate_json(BODY)
 
 cases = {
-    "вход  request.parse(User)            (validate_json)": lambda: r.parse(User),
-    "вход  User(**orjson.loads(body))     (через dict)":    lambda: User(**orjson.loads(BODY)),
-    "выход Response.json(user)            (to_json)":       lambda: Response.json(user),
-    "выход Response.json(user.model_dump()) (через dict)":  lambda: Response.json(user.model_dump()),
+    "input  request.parse(User)              (validate_json)": lambda: r.parse(User),
+    "input  User(**orjson.loads(body))       (via dict)":      lambda: User(**orjson.loads(BODY)),
+    "output Response.json(user)              (to_json)":       lambda: Response.json(user),
+    "output Response.json(user.model_dump()) (via dict)":      lambda: Response.json(user.model_dump()),
 }
 for name, fn in cases.items():
     print(f"{per_call(fn):6.2f} µs  {name}")
 
 print()
-print("пик памяти за 100 вызовов, байт (tracemalloc):")
+print("peak memory over 100 calls, bytes (tracemalloc):")
 print(f"  parse(User) {peak_bytes(lambda: r.parse(User))}   vs   User(**loads) {peak_bytes(lambda: User(**orjson.loads(BODY)))}")
 print(f"  Response.json(user) {peak_bytes(lambda: Response.json(user))}   vs   Response.json(model_dump()) {peak_bytes(lambda: Response.json(user.model_dump()))}")

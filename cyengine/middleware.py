@@ -1,13 +1,13 @@
 """
-Встроенные middleware.
+Built-in middleware.
 
-Порядок: первый в app.use(...) — самый внешний. Рекомендуемый:
+Order: the first one in app.use(...) is the outermost. Recommended:
 
     app.use(access_log(), cors(allow_origins=["https://example.com"]), recover)
 
-access_log снаружи видит всё (включая 404 и ответы error handlers); cors снаружи
-recover, иначе 500 после исключения уйдёт без CORS-заголовков и браузер покажет
-CORS-ошибку вместо настоящей.
+access_log on the outside sees everything (incl. 404s and error handler responses);
+cors goes outside recover, otherwise a 500 after an exception is sent without CORS
+headers and the browser reports a CORS error instead of the real one.
 """
 
 import logging
@@ -24,7 +24,7 @@ log = logging.getLogger("cyengine")
 # ─── recover ─────────────────────────────────────────────────────────────────
 
 def recover(next):
-    """HTTPError -> ответ с её статусом; любое другое исключение -> лог + 500."""
+    """HTTPError -> response with its status; any other exception -> log + 500."""
 
     async def handle(request):
         try:
@@ -41,7 +41,7 @@ def recover(next):
 # ─── access log ──────────────────────────────────────────────────────────────
 
 def _default_access_logger() -> logging.Logger:
-    """Логгер cyengine.access. Если logging никто не настраивал — печатает в stderr."""
+    """The cyengine.access logger. If logging was never configured, prints to stderr."""
     lg = logging.getLogger("cyengine.access")
     if not lg.handlers and not logging.getLogger().handlers:
         handler = logging.StreamHandler()
@@ -54,13 +54,13 @@ def _default_access_logger() -> logging.Logger:
 
 def access_log(logger: logging.Logger = None, level: int = logging.INFO):
     """
-    Одна строка на запрос:
+    One line per request:
 
         127.0.0.1 "GET /users/42?x=1" 200 25b 0.31ms
 
-    Исключение, не обработанное ниже по цепочке, пишется как 500 и летит дальше.
-    Если в приложении уже настроен logging (root-handler), пишет через него,
-    иначе — в stderr.
+    An exception not handled further down the chain is logged as 500 and propagates.
+    If the application has already configured logging (root handler), writes through it,
+    otherwise to stderr.
     """
     lg = logger if logger is not None else _default_access_logger()
 
@@ -103,21 +103,21 @@ def cors(allow_origins=None, *, allow_origin_regex: str = None,
     """
     CORS.
 
-    allow_origins      — точные origin'ы ("https://example.com") или "*" для любых.
-                         Не задано и нет allow_origin_regex → "*".
-    allow_origin_regex — regex, которому должен целиком соответствовать Origin;
-                         можно вместе со списком (подходит любой из способов).
-    allow_methods      — что отвечать на preflight в Access-Control-Allow-Methods.
-    allow_headers      — список разрешённых заголовков; None — разрешить всё,
-                         что запросил браузер (эхо Access-Control-Request-Headers).
-    expose_headers     — какие заголовки ответа доступны JS-коду клиента.
-    allow_credentials  — cookies / Authorization. С "*" вместо звёздочки
-                         отдаётся конкретный Origin (спецификация запрещает "*").
-    max_age            — сколько секунд браузер кэширует preflight.
+    allow_origins      — exact origins ("https://example.com") or "*" for any.
+                         Not set and no allow_origin_regex → "*".
+    allow_origin_regex — regex that the whole Origin must match;
+                         can be combined with the list (either way is accepted).
+    allow_methods      — what to return on preflight in Access-Control-Allow-Methods.
+    allow_headers      — list of allowed headers; None — allow everything
+                         the browser asked for (echo of Access-Control-Request-Headers).
+    expose_headers     — which response headers are accessible to client JS code.
+    allow_credentials  — cookies / Authorization. With "*", the concrete Origin is
+                         returned instead of the asterisk (the spec forbids "*").
+    max_age            — how many seconds the browser caches a preflight.
 
-    Preflight (OPTIONS + Origin + Access-Control-Request-Method) отвечается здесь,
-    без вызова хендлера. Запрещённый Origin на preflight → 403.
-    На обычные запросы без Origin или с запрещённым Origin заголовки CORS не добавляются.
+    Preflight (OPTIONS + Origin + Access-Control-Request-Method) is answered here,
+    without calling the handler. A disallowed Origin on preflight → 403.
+    CORS headers are not added to regular requests without Origin or with a disallowed one.
     """
     if allow_origins is None:
         allow_origins = () if allow_origin_regex else ("*",)
@@ -127,7 +127,7 @@ def cors(allow_origins=None, *, allow_origin_regex: str = None,
     methods = ", ".join(allow_methods)
     headers_list = ", ".join(allow_headers) if allow_headers is not None else None
     expose = ", ".join(expose_headers)
-    # ACAO зависит от Origin, кроме случая «звёздочка для всех»
+    # ACAO depends on Origin, except in the "asterisk for everyone" case
     vary_origin = not (wildcard and not allow_credentials)
 
     def origin_allowed(origin: str) -> bool:
@@ -190,7 +190,7 @@ def cors(allow_origins=None, *, allow_origin_regex: str = None,
 
 
 def _add_vary(response, value: str) -> None:
-    """Дописать к Vary, не затирая то, что поставил хендлер (ключ — без учёта регистра)."""
+    """Append to Vary without overwriting what the handler set (key is case-insensitive)."""
     headers = response.headers
     for key in headers:
         if key.lower() == "vary":
