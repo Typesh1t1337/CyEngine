@@ -1,16 +1,23 @@
 import asyncio
 import os
 import signal
+from types import ModuleType
+from typing import TYPE_CHECKING
 
+if TYPE_CHECKING:
+    from cyengine.app import App
+
+uvloop: ModuleType | None = None
 try:
-    import uvloop
+    import uvloop as _uvloop
+    uvloop = _uvloop
     _UVLOOP = True
 except ImportError:
-    uvloop = None
     _UVLOOP = False
 
 
-async def serve(app, host: str, port: int, backlog: int = 2048, grace: float = 10.0):
+async def serve(app: "App", host: str, port: int, backlog: int = 2048,
+                grace: float = 10.0) -> None:
     """
     Start the server and block until SIGINT/SIGTERM.
 
@@ -52,7 +59,7 @@ async def serve(app, host: str, port: int, backlog: int = 2048, grace: float = 1
         await _shutdown(app, server, grace)
 
 
-async def _sweep(app, loop):
+async def _sweep(app: "App", loop: asyncio.AbstractEventLoop) -> None:
     """
     A single watchdog timer for the whole server instead of per-request timers:
     once per `interval` it checks read/keep-alive deadlines of connections and
@@ -76,7 +83,7 @@ async def _sweep(app, loop):
             proto._check_deadline(now)
 
 
-async def _shutdown(app, server, grace: float):
+async def _shutdown(app: "App", server: asyncio.Server, grace: float) -> None:
     server.close()
     for proto in list(app._protocols):
         proto.shutdown()
@@ -102,10 +109,11 @@ async def _shutdown(app, server, grace: float):
         pass
 
 
-def run(app, host: str = "0.0.0.0", port: int = 8000):
+def run(app: "App", host: str = "0.0.0.0", port: int = 8000) -> None:
     """Sync wrapper for applications without dependencies that need closing."""
     coro = serve(app, host, port)
     if _UVLOOP:
-        uvloop.run(coro)
+        # _UVLOOP is True only when the import above succeeded
+        uvloop.run(coro)  # type: ignore[union-attr]
     else:
         asyncio.run(coro)

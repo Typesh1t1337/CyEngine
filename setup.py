@@ -27,6 +27,7 @@ extensions = [
 setup(
     name="cyengine",
     packages=find_packages(),
+    package_data={"cyengine": ["py.typed", "core/*.pyi"]},
     python_requires=">=3.11",
     install_requires=["httptools", "orjson"],
     extras_require={"uvloop": ["uvloop"], "pydantic": ["pydantic>=2"]},
