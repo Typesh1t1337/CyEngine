@@ -1,3 +1,49 @@
 [build-system]
-requires = ["setuptools>=68", "Cython>=3.0"]
+# 77 is the first setuptools that accepts `license = "MIT"` (PEP 639)
+requires = ["setuptools>=77", "Cython>=3.1"]
 build-backend = "setuptools.build_meta"
+
+[project]
+name = "cyengine"
+version = "0.1.0"
+description = "Async HTTP framework for Python with a Cython core"
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.11"
+dependencies = ["httptools", "orjson"]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Cython",
+    "Framework :: AsyncIO",
+    "Topic :: Internet :: WWW/HTTP :: HTTP Servers",
+    "Operating System :: POSIX :: Linux",
+    "Operating System :: MacOS",
+]
+
+[project.optional-dependencies]
+uvloop = ["uvloop"]
+pydantic = ["pydantic>=2"]
+
+[project.urls]
+Homepage = "https://github.com/Typesh1t1337/CyEngine"
+Repository = "https://github.com/Typesh1t1337/CyEngine"
+Issues = "https://github.com/Typesh1t1337/CyEngine/issues"
+
+[tool.setuptools]
+# Keep .pyx sources (listed in MANIFEST.in for the sdist) out of the wheel
+include-package-data = false
+
+[tool.setuptools.packages.find]
+include = ["cyengine*"]
+
+[tool.setuptools.package-data]
+cyengine = ["py.typed", "core/*.pyi"]
+
+[tool.cibuildwheel]
+build = "cp311-* cp312-* cp313-* cp314-*"
+skip = "*-win* *_i686 *-musllinux_i686"
+test-requires = ["pytest", "pydantic>=2", "uvloop"]
+test-command = "pytest {project}/tests -q -x"
+
+[tool.cibuildwheel.macos]
+archs = ["native"]
