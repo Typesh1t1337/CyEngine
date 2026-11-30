@@ -1,4 +1,5 @@
 import asyncio
+from collections.abc import Callable
 import os
 import signal
 
@@ -25,7 +26,8 @@ async def serve(app, host: str, port: int, backlog: int = 2048, grace: float = 1
         lambda: app._make_protocol(loop),
         host=host,
         port=port,
-        reuse_port=True,
+        # Windows has no SO_REUSEPORT, and asyncio raises if it is requested
+        reuse_port=os.name != "nt",
         backlog=backlog,
     )
 
@@ -40,14 +42,12 @@ async def serve(app, host: str, port: int, backlog: int = 2048, grace: float = 1
     sweeper = asyncio.create_task(_sweep(app, loop))
 
     stop = asyncio.Event()
-    for sig in (signal.SIGINT, signal.SIGTERM):
-        loop.add_signal_handler(sig, stop.set)
+    remove_signal_handlers = _on_stop_signal(loop, stop.set)
 
     try:
         await stop.wait()
     finally:
-        for sig in (signal.SIGINT, signal.SIGTERM):
-            loop.remove_signal_handler(sig)
+        remove_signal_handlers()
         sweeper.cancel()
         await _shutdown(app, server, grace)
 
@@ -109,3 +109,30 @@ def run(app, host: str = "0.0.0.0", port: int = 8000):
         uvloop.run(coro)
     else:
         asyncio.run(coro)
+
+
+def _on_stop_signal(loop: asyncio.AbstractEventLoop,
+                    callback: Callable[[], object]) -> Callable[[], None]:
+    """
+    Call `callback` in the loop on SIGINT/SIGTERM. Returns a function that
+    removes the handlers.
+    """
+    signals = (signal.SIGINT, signal.SIGTERM)
+    try:
+        for sig in signals:
+            loop.add_signal_handler(sig, callback)
+    except NotImplementedError:
+        # Windows event loops: use the signal module and hop back into the loop
+        previous = {
+            sig: signal.signal(sig, lambda *_: loop.call_soon_threadsafe(callback))
+            for sig in signals
+        }
+
+        def remove() -> None:
+            for sig, handler in previous.items():
+                signal.signal(sig, handler)
+    else:
+        def remove() -> None:
+            for sig in signals:
+                loop.remove_signal_handler(sig)
+    return remove

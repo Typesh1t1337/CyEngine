@@ -1,5 +1,4 @@
 import asyncio
-import os
 import signal
 
 import pytest
@@ -65,7 +64,7 @@ def test_requests_and_errors():
             assert (await fetch(get("/boom"))).startswith(b"HTTP/1.1 500")
             assert (await fetch(get("/bad"))).startswith(b"HTTP/1.1 500")
         finally:
-            os.kill(os.getpid(), signal.SIGTERM)
+            signal.raise_signal(signal.SIGTERM)
             await asyncio.wait_for(task, 5)
 
     asyncio.run(main())
@@ -77,7 +76,7 @@ def test_graceful_shutdown_finishes_inflight_and_returns():
         reader, writer = await asyncio.open_connection("127.0.0.1", PORT)
         writer.write(b"GET /slow HTTP/1.1\r\nHost: x\r\n\r\n")
         await asyncio.sleep(0.1)
-        os.kill(os.getpid(), signal.SIGTERM)
+        signal.raise_signal(signal.SIGTERM)
         assert (await asyncio.wait_for(reader.read(4096), 3)).endswith(b"slow-done")
         await asyncio.wait_for(task, 5)  # serve() returned, keep-alive closed
 

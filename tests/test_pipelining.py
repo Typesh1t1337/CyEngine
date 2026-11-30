@@ -1,5 +1,4 @@
 import asyncio
-import os
 import re
 import signal
 from contextlib import asynccontextmanager
@@ -41,7 +40,7 @@ async def running(grace=2, **limits):
         yield log
     finally:
         if not task.done():
-            os.kill(os.getpid(), signal.SIGTERM)
+            signal.raise_signal(signal.SIGTERM)
         await asyncio.wait_for(task, 5)
 
 
@@ -178,7 +177,7 @@ def test_shutdown_finishes_queued_requests():
         async with running() as log:
             client = asyncio.create_task(send(get(b"/slow") + get(b"/slow")))
             await asyncio.sleep(0.2)
-            os.kill(os.getpid(), signal.SIGTERM)
+            signal.raise_signal(signal.SIGTERM)
             assert responses(await client) == [SLOW, SLOW]
     asyncio.run(main())
 
