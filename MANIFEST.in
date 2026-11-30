@@ -1,0 +1,2 @@
+# setup.py compiles the .pyx sources, so the sdist must ship them
+recursive-include cyengine *.pyx
