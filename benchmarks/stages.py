@@ -30,6 +30,9 @@ class FakeTransport:
     def close(self):
         pass
 
+    def is_closing(self):
+        return False
+
     def get_extra_info(self, *a, **k):
         return None
 
@@ -115,7 +118,7 @@ async def main():
 
     p = P(router, app, loop)
     p.connection_made(FakeTransport())
-    results["  parse via our callbacks"] = per_call(lambda: (p._reset(), p._parser.feed_data(REQ)))
+    results["  parse via our callbacks"] = per_call(lambda: p._parser.feed_data(REQ))
 
     results["  Request()"] = per_call(Request)
     results["  router.match (typed param)"] = per_call(lambda: router.match("GET", "/users/42"))

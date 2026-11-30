@@ -78,13 +78,20 @@ async def _sweep(app, loop):
 
 async def _shutdown(app, server, grace: float):
     server.close()
+    for proto in list(app._protocols):
+        proto.shutdown()
 
-    if app._tasks:
-        _, pending = await asyncio.wait(set(app._tasks), timeout=grace)
-        for task in pending:
-            task.cancel()
-        if pending:
-            await asyncio.gather(*pending, return_exceptions=True)
+    # цикл: у соединения с pipelining после одной задачи стартует следующая
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + grace
+    while app._tasks and (left := deadline - loop.time()) > 0:
+        await asyncio.wait(set(app._tasks), timeout=left)
+
+    pending = set(app._tasks)
+    for task in pending:
+        task.cancel()
+    if pending:
+        await asyncio.gather(*pending, return_exceptions=True)
 
     for proto in list(app._protocols):
         proto.close()
