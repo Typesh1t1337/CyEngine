@@ -15,6 +15,8 @@ Key decisions:
   - pipelining: requests on one connection run one at a time, responses are sent
     in request order; while the queue is not empty, socket reading is paused
   - transport.write() is synchronous — no await, data goes straight to the kernel buffer
+  - large bodies are written separately from the headers, so they are not copied
+    into the rendered response
   - all preallocated responses (404, 405, 500) are created once at import
 """
 
@@ -42,6 +44,11 @@ log = logging.getLogger("cyengine")
 cdef dict _HEADER_NAMES = {}
 cdef dict _METHODS = {m: m.decode() for m in
                       (b"GET", b"HEAD", b"POST", b"PUT", b"DELETE", b"PATCH", b"OPTIONS")}
+
+# from this size on, the body is passed to the transport as is, after the headers;
+# below it, one write() with a small copy is no slower than two writes
+# (on the stock asyncio loop two writes lose up to this size)
+cdef Py_ssize_t _SPLIT_BODY = 32 * 1024
 
 cdef int _DL_IDLE = 1
 cdef int _DL_READ = 2
@@ -303,6 +310,8 @@ class HttpProtocol(asyncio.Protocol):
         """
         cdef object  handler, response
         cdef dict    params
+        cdef bytes   body = None       # set when the body is written separately
+        cdef bint    head
 
         try:
             # routing; 404/405 are regular handlers (they raise HTTPError), so they
@@ -347,13 +356,20 @@ class HttpProtocol(asyncio.Protocol):
                 return
 
             try:
-                raw = response.render(keep_alive, request.method == "HEAD")
+                head = request.method == "HEAD"
+                # exact type only: a subclass may override render()
+                if (not head and type(response) is Response
+                        and response.body is not None
+                        and len(response.body) >= _SPLIT_BODY):
+                    body = response.body
+                    head = True            # render the headers only
+                raw = response.render(keep_alive, head)
             except Exception:
                 # invalid header (CR/LF, not latin-1, bad name): don't leave the client without a response
                 log.exception("invalid response for %s %s", request.method, request.path)
                 self._write(_raw(_E500), keep_alive=False)
                 return
-            self._write(raw, keep_alive)
+            self._write(raw, keep_alive, body)
         except asyncio.CancelledError:
             self.close()           # server shutdown: queued requests are not executed
             raise
@@ -395,12 +411,16 @@ class HttpProtocol(asyncio.Protocol):
 
     # ── helpers ──────────────────────────────────────────────────────────────
 
-    def _write(self, bytes data, bint keep_alive):
-        if self._transport is None:
+    def _write(self, bytes data, bint keep_alive, bytes body=None):
+        transport = self._transport
+        if transport is None:
             return
-        self._transport.write(data)
+        transport.write(data)
+        # a failed write closes the transport — nothing more goes into it
+        if body is not None and not transport.is_closing():
+            transport.write(body)
         if not keep_alive:
-            self._transport.close()
+            transport.close()
 
     # ── timers and rejections ────────────────────────────────────────────────
 
