@@ -5,17 +5,27 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cyengine"
-version = "0.1.1"
+version = "0.1.2"
 description = "Async HTTP framework for Python with a Cython core"
 readme = "README.md"
 license = "MIT"
 requires-python = ">=3.11"
 dependencies = ["httptools", "orjson"]
+keywords = ["web framework", "http", "asyncio", "cython", "api", "rest",
+            "fast", "performance", "uvloop", "pydantic", "fastapi alternative"]
 classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
     "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
     "Programming Language :: Cython",
     "Framework :: AsyncIO",
     "Topic :: Internet :: WWW/HTTP :: HTTP Servers",
+    "Topic :: Software Development :: Libraries :: Application Frameworks",
+    "Typing :: Typed",
     "Operating System :: POSIX :: Linux",
     "Operating System :: MacOS",
     "Operating System :: Microsoft :: Windows",
