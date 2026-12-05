@@ -165,6 +165,33 @@ app.run(port=8000)
 
 Path parameters: `<int:id>` (converted to `int`), `<str:slug>` (a single segment), `<path:rest>` (the rest of the path, slashes included).
 
+## 📖 OpenAPI
+
+The document is generated once, from metadata you pass explicitly when registering a route. Nothing is
+inferred from handler code and nothing is validated at runtime: it only describes the API. Every argument is optional.
+
+```python
+from cyengine import App, OpenAPI
+
+app = App(openapi=OpenAPI(title="Users", version="1.0.0"))      # off unless you pass it
+
+@app.post("/users", request=UserIn, response=UserOut, status=201,
+          responses={404: ErrorOut, 401: "Unauthorized"}, tags=["users"])
+async def create_user(request): ...
+
+api = app.group("/api")
+api.handle("GET", "/users/<int:id>", handler, response=UserOut, query=PageQuery)
+```
+
+- Served at `/openapi.json` and Swagger UI at `/docs`. Move them or turn them off:
+  `OpenAPI(openapi_url="/spec.json", docs_url=None, redoc_url="/redoc")`.
+- Models are described under their wire names, so `alias_generator=to_camel` and mixins that set it work
+  for nested models, lists and both directions (`firstName`, not `first_name`).
+- A type that can't be turned into a schema is skipped with a `RuntimeWarning`; startup never fails because of docs.
+- `summary` / `description` default to the handler's docstring. `hidden=True` leaves a route out.
+  `OpenAPI(extra={...})` merges anything (e.g. `securitySchemes`) into the root.
+- `app.openapi()` returns the document as a dict, e.g. to write it to a file in CI.
+
 ## 🛡️ Production defaults
 
 Every limit can be changed or turned off (`None`) through `App(limits=Limits(...))`:
@@ -209,11 +236,11 @@ and you end up measuring bombardier.
 read in an afternoon, and pydantic validation without a framework wrapped around it.
 
 **Not yet**, if you need: the ASGI ecosystem (CyEngine runs its own server and isn't an ASGI app), WebSockets,
-HTTP/2, or auto-generated OpenAPI docs. These are on the roadmap, and contributions are welcome.
+or HTTP/2. These are on the roadmap, and contributions are welcome.
 
 ## 🗺️ Roadmap
 
-- [ ] OpenAPI schema generation from pydantic models
+- [x] OpenAPI schema generation from pydantic models
 - [ ] WebSockets
 - [ ] Streaming responses and file serving (`sendfile`)
 - [ ] Built-in multi-worker launcher (`--workers N`)

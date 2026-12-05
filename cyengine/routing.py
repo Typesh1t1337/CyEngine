@@ -1,9 +1,10 @@
 """Route registration: the common interface of App and Group."""
 
 from collections.abc import Callable, Iterable
-from typing import TYPE_CHECKING, Self, TypeVar
+from typing import TYPE_CHECKING, Self, TypeVar, Unpack
 
 from cyengine.handler import Handler, HandlerFunction, Middleware, as_handler
+from cyengine.openapi import DocArgs, RouteDoc
 
 if TYPE_CHECKING:
     from cyengine.app import App
@@ -33,15 +34,20 @@ class Routes:
         return self
 
     def handle(self, methods: str | Iterable[str], path: str,
-               handler: Handler | HandlerFunction) -> Self:
+               handler: Handler | HandlerFunction, **doc: Unpack[DocArgs]) -> Self:
         """
         app.handle("GET", "/users/<int:id>", UserHandler(db))
         api.handle(["GET", "HEAD"], "/health", health)
+
+        Keyword arguments only describe the route in the OpenAPI document
+        (see cyengine.openapi.DocArgs); they are never checked against requests:
+
+            api.handle("POST", "/users", create, request=UserIn, response=UserOut, status=201)
         """
         h = as_handler(handler)
         if isinstance(methods, str):
             methods = [methods]
-        self._add([m.upper() for m in methods], path, h)
+        self._add([m.upper() for m in methods], path, h, RouteDoc.from_args(doc) if doc else None)
         return self
 
     def group(self, prefix: str, *middleware: Middleware) -> "Group":
@@ -63,30 +69,33 @@ class Routes:
 
     # sugar for function handlers: @app.get("/path")
 
-    def route(self, path: str, methods: str | Iterable[str]) -> Callable[[_F], _F]:
+    def route(self, path: str, methods: str | Iterable[str],
+              **doc: Unpack[DocArgs]) -> Callable[[_F], _F]:
+        RouteDoc.from_args(doc)      # a typo in a keyword fails here, not at the decorator call
         def decorator(func: _F) -> _F:
-            self.handle(methods, path, func)
+            self.handle(methods, path, func, **doc)
             return func
         return decorator
 
-    def get(self, path: str) -> Callable[[_F], _F]:
-        return self.route(path, ["GET"])
+    def get(self, path: str, **doc: Unpack[DocArgs]) -> Callable[[_F], _F]:
+        return self.route(path, ["GET"], **doc)
 
-    def post(self, path: str) -> Callable[[_F], _F]:
-        return self.route(path, ["POST"])
+    def post(self, path: str, **doc: Unpack[DocArgs]) -> Callable[[_F], _F]:
+        return self.route(path, ["POST"], **doc)
 
-    def put(self, path: str) -> Callable[[_F], _F]:
-        return self.route(path, ["PUT"])
+    def put(self, path: str, **doc: Unpack[DocArgs]) -> Callable[[_F], _F]:
+        return self.route(path, ["PUT"], **doc)
 
-    def delete(self, path: str) -> Callable[[_F], _F]:
-        return self.route(path, ["DELETE"])
+    def delete(self, path: str, **doc: Unpack[DocArgs]) -> Callable[[_F], _F]:
+        return self.route(path, ["DELETE"], **doc)
 
-    def patch(self, path: str) -> Callable[[_F], _F]:
-        return self.route(path, ["PATCH"])
+    def patch(self, path: str, **doc: Unpack[DocArgs]) -> Callable[[_F], _F]:
+        return self.route(path, ["PATCH"], **doc)
 
     # implemented by App and Group
 
-    def _add(self, methods: list[str], path: str, handler: Handler) -> None:
+    def _add(self, methods: list[str], path: str, handler: Handler,
+             doc: RouteDoc | None = None) -> None:
         raise NotImplementedError
 
     def _group_context(self) -> "tuple[App, str, Group | None]":
@@ -108,10 +117,13 @@ class Group(Routes):
         outer = self._parent._all_middleware() if self._parent is not None else []
         return outer + self._middleware
 
-    def _add(self, methods: list[str], path: str, handler: Handler) -> None:
+    def _add(self, methods: list[str], path: str, handler: Handler,
+             doc: RouteDoc | None = None) -> None:
         full = join_path(self._prefix, path)
         for method in methods:
             self._app._routes.append((method, full, handler, self))
+            if doc is not None:
+                self._app._docs[(method, full)] = doc
 
     def _group_context(self) -> "tuple[App, str, Group | None]":
         return self._app, self._prefix, self
