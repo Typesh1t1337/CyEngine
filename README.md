@@ -1,20 +1,13 @@
 <div align="center">
 
-# ⚡ CyEngine
+# CyEngine
 
-**A fast async HTTP framework for Python with a Cython core.**
-
-No ASGI layer and nothing hidden: your handler gets the request,
-returns a response, and Cython does the hot path.
+**Async HTTP framework for Python with a Cython core.**
 
 [![PyPI](https://img.shields.io/pypi/v/cyengine?color=blue)](https://pypi.org/project/cyengine/)
 [![Python](https://img.shields.io/pypi/pyversions/cyengine)](https://pypi.org/project/cyengine/)
 [![Wheels](https://github.com/Typesh1t1337/CyEngine/actions/workflows/wheels.yml/badge.svg)](https://github.com/Typesh1t1337/CyEngine/actions/workflows/wheels.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green)](LICENSE)
-
-**~88 000 req/s on a single core · 3.8× FastAPI · flat routing at 1 000+ routes**
-
-<br>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/benchmark-dark.svg">
@@ -23,7 +16,11 @@ returns a response, and Cython does the hot path.
 
 </div>
 
----
+CyEngine runs its own HTTP server instead of sitting behind ASGI. Requests are parsed with
+[httptools](https://github.com/MagicStack/httptools), routed through a prefix tree written in Cython and handed to
+your handler as a `Request` object. The handler returns a `Response`. That is the whole model.
+
+The project is in alpha (0.2). The API may still change.
 
 ```python
 from cyengine import App, Request, Response
@@ -41,23 +38,33 @@ app.run(port=8000)
 pip install "cyengine[uvloop,pydantic]"
 ```
 
-## 📊 Benchmarks
+Prebuilt wheels are available for Linux, macOS and Windows on Python 3.11–3.14, so no compiler is needed.
 
-One worker process, `uvloop`, 128 connections, [bombardier](https://github.com/codesenberg/bombardier), 10 s per scenario.
-FastAPI is tuned for its best result: `uvloop` + `httptools`, access log off, typed return values (pydantic-core fast path).
+## Benchmarks
+
+Setup: one worker process, `uvloop`, 128 connections, [bombardier](https://github.com/codesenberg/bombardier),
+10 s per scenario, MacBook Air (Apple Silicon). FastAPI ran on uvicorn with `uvloop` + `httptools`, access log off,
+typed return values.
 
 | Scenario | CyEngine | FastAPI | |
 |---|---:|---:|---:|
-| `GET /health` (empty 204) | **87 900** req/s | 23 000 req/s | **3.8×** |
-| p50 / p99 latency | **1.27 / 3.43 ms** | 5.47 / 10.28 ms | |
-| Route #1000 of 1000 | **84 000** req/s | 702 req/s | **120×** |
-| 404 among 1000 routes | **74 200** req/s | 690 req/s | **108×** |
+| `GET /health` (empty 204) | 87 900 req/s | 23 000 req/s | 3.8× |
+| p50 / p99 latency | 1.27 / 3.43 ms | 5.47 / 10.28 ms | |
+| Route #1000 of 1000 | 84 000 req/s | 702 req/s | 120× |
+| 404 among 1000 routes | 74 200 req/s | 690 req/s | 108× |
 
-<sub>Measured on a MacBook Air (Apple Silicon). Numbers depend on hardware — <b>reproduce them yourself</b> with the
-scripts in <a href="loadtest/"><code>loadtest/</code></a>; both apps implement the exact same 37 scenarios.</sub>
+What these numbers do and don't mean:
+
+- Most of the gap on `/health` is overhead that CyEngine skips: the ASGI scope dict, `receive`/`send` coroutines and
+  the server/framework boundary.
+- The 1000-route rows are synthetic. Starlette (and so FastAPI) tries routes one by one against regexes, so the last
+  route and every 404 pay for all the routes before them. CyEngine's prefix tree doesn't care how many routes there
+  are. With 20–50 routes the gap is much smaller.
+- If your handler waits on a database, the framework is a small part of the latency and the difference shrinks.
+- CPU-bound handlers block the event loop as in any asyncio server. Run one process per core.
 
 <details>
-<summary><b>Full CyEngine run: every scenario in <code>loadtest/</code></b></summary>
+<summary><b>More CyEngine scenarios</b></summary>
 
 | Group | Scenario | req/s | p50 | p99 |
 |---|---|---:|---:|---:|
@@ -82,35 +89,55 @@ scripts in <a href="loadtest/"><code>loadtest/</code></a>; both apps implement t
 | payload | 16 KB | 74 241 | 1.64 ms | 3.40 ms |
 | payload | 64 KB | 62 723 | 1.96 ms | 4.01 ms |
 | payload | 256 KB | 34 880 | 3.58 ms | 7.64 ms |
-| payload | 1 MB (≈14 GB/s) | 13 525 | 9.28 ms | 13.86 ms |
+| payload | 1 MB | 13 525 | 9.28 ms | 13.86 ms |
 | errors | `HTTPError(418)` | 72 894 | 1.65 ms | 3.69 ms |
 | errors | `NotFound` | 76 320 | 1.55 ms | 4.06 ms |
 | errors | custom `error_handler` | 79 291 | 1.47 ms | 4.04 ms |
 
-I/O-bound handlers (`await asyncio.sleep`, 128 connections; the ceiling is 128 ÷ delay):
+I/O-bound handlers (`await asyncio.sleep`, 128 connections, ceiling = 128 ÷ delay):
 1 ms → 49 674 req/s, 10 ms → 8 842 (ceiling 12 800), 50 ms → 2 363 (ceiling 2 560).
-CPU-bound handlers block the event loop as in any asyncio server, so run one process per core.
 
 </details>
 
-**Why the routing gap?** Starlette (and so FastAPI) tries routes one by one against regexes, so the last route
-and every 404 pay for all the routes before them. CyEngine matches path segments in a prefix tree written in Cython,
-so lookup time doesn't grow with the number of routes.
+### Running the benchmarks yourself
 
-## ✨ Features
+The scripts are in [`benchmarks/`](benchmarks/):
 
-- **Cython hot path**: HTTP parsing ([httptools](https://github.com/MagicStack/httptools)), a prefix-tree router, request/response objects and serialization.
-- **Fast JSON** through [orjson](https://github.com/ijl/orjson); pydantic models serialize straight through pydantic-core.
-- **Validation**: `request.parse(Model)` and `request.parse_query(Model)` with pydantic v2. Invalid input becomes a `422` with error details, no boilerplate.
-- **Groups with their own middleware**: `/api/v1` with auth, `/admin` with something else. A middleware is a plain function.
-- **Class-based handlers**: any object with `async def handle(request)`. Dependencies go through `__init__`, no DI magic.
-- **Secure defaults**: size limits and timeouts are on out of the box (slowloris → `408`, big body → `413`, huge headers → `431`, stuck handler → `503`).
+| Script | What it measures |
+|---|---|
+| `bench.py` | Load test with bombardier: CyEngine variants vs Starlette on identical apps from `apps.py` |
+| `stages.py` | Cost of each hot-path stage in µs per request, without the network |
+| `validation.py` | pydantic-core input/output vs going through a plain dict |
+
+```bash
+git clone https://github.com/Typesh1t1337/CyEngine && cd CyEngine
+pip install -e ".[uvloop,pydantic]" starlette "uvicorn[standard]"
+go install github.com/codesenberg/bombardier@latest
+
+python benchmarks/bench.py                 # 8 s per scenario by default
+PYTHONPATH=. python benchmarks/stages.py
+PYTHONPATH=. python benchmarks/validation.py
+```
+
+Numbers depend heavily on hardware. If you can, run the load generator on other cores (`taskset`) or another
+machine. Otherwise bombardier competes with the server for CPU.
+
+## Features
+
+- **Cython hot path**: HTTP parsing, routing, request/response objects and serialization.
+- **JSON** through [orjson](https://github.com/ijl/orjson). Pydantic models serialize straight through pydantic-core.
+- **Validation**: `request.parse(Model)` and `request.parse_query(Model)` with pydantic v2. Invalid input becomes a
+  `422` with error details.
+- **Route groups with their own middleware**, e.g. `/api/v1` with auth and `/admin` with something else.
+  A middleware is a plain function.
+- **Class-based handlers**: any object with `async def handle(request)`. Dependencies go through `__init__`.
+- **Limits on by default**: slow clients get `408`, large bodies `413`, huge headers `431`, stuck handlers `503`.
 - **Graceful shutdown**: on SIGTERM, in-flight requests finish before the process exits.
-- **Multi-core**: `SO_REUSEPORT` lets you run one process per core on the same port.
-- **Typed**: ships `py.typed` and `.pyi` stubs for the Cython core.
-- **Prebuilt wheels** for Linux, macOS and Windows, Python 3.11–3.14. No compiler needed.
+- **Multi-core** through `SO_REUSEPORT`: run one process per core on the same port.
+- **OpenAPI** document and Swagger UI from explicit route metadata.
+- **Typed**: ships `py.typed` and `.pyi` stubs for the Cython modules.
 
-## 🚀 A real-world example
+## Example
 
 ```python
 from pydantic import BaseModel, Field
@@ -135,7 +162,6 @@ def auth(next: Handler) -> Handler:
 
 
 class UserHandler:
-    """Class-based handler: dependencies come in through the constructor."""
     def __init__(self, db: dict[int, dict]) -> None:
         self.db = db
 
@@ -156,19 +182,20 @@ db = {1: {"id": 1, "name": "Ann"}}
 app = App()
 app.use(recover, access_log(), cors(allow_origins=["https://example.com"]))
 
-api = app.group("/api/v1", auth)                       # middleware only for this group
+api = app.group("/api/v1", auth)                       # middleware for this group only
 api.handle("GET", "/users/<int:id>", UserHandler(db))
 api.handle("POST", "/users", create_user)
 
 app.run(port=8000)
 ```
 
-Path parameters: `<int:id>` (converted to `int`), `<str:slug>` (a single segment), `<path:rest>` (the rest of the path, slashes included).
+Path parameters: `<int:id>` (converted to `int`), `<str:slug>` (one segment), `<path:rest>` (the rest of the path,
+slashes included).
 
-## 📖 OpenAPI
+## OpenAPI
 
-The document is generated once, from metadata you pass explicitly when registering a route. Nothing is
-inferred from handler code and nothing is validated at runtime: it only describes the API. Every argument is optional.
+The document is built once from metadata you pass when registering a route. Nothing is inferred from handler code
+and nothing is validated at runtime. Every argument is optional.
 
 ```python
 from cyengine import App, OpenAPI
@@ -183,24 +210,24 @@ api = app.group("/api")
 api.handle("GET", "/users/<int:id>", handler, response=UserOut, query=PageQuery)
 ```
 
-- Served at `/openapi.json` and Swagger UI at `/docs`. Move them or turn them off:
+- Served at `/openapi.json`, Swagger UI at `/docs`. To move or disable them:
   `OpenAPI(openapi_url="/spec.json", docs_url=None, redoc_url="/redoc")`.
-- Models are described under their wire names, so `alias_generator=to_camel` and mixins that set it work
-  for nested models, lists and both directions (`firstName`, not `first_name`).
-- A type that can't be turned into a schema is skipped with a `RuntimeWarning`; startup never fails because of docs.
-- `summary` / `description` default to the handler's docstring. `hidden=True` leaves a route out.
+- Models are described under their wire names, so `alias_generator=to_camel` works for nested models, lists and both
+  directions.
+- A type that can't be turned into a schema is skipped with a `RuntimeWarning`. Startup never fails because of docs.
+- `summary` and `description` default to the handler's docstring. `hidden=True` leaves a route out.
   `OpenAPI(extra={...})` merges anything (e.g. `securitySchemes`) into the root.
-- `app.openapi()` returns the document as a dict, e.g. to write it to a file in CI.
+- `app.openapi()` returns the document as a dict, for example to write it to a file in CI.
 
-## 🛡️ Production defaults
+## Limits
 
 Every limit can be changed or turned off (`None`) through `App(limits=Limits(...))`:
 
 | Limit | Default | When exceeded |
 |---|---|---|
 | `max_header_size` | 64 KB | `431` |
-| `max_body_size` | 1 MB | `413` (checked against `Content-Length` and chunked bodies) |
-| `read_timeout` | 30 s | `408`, which protects against slowloris |
+| `max_body_size` | 1 MB | `413` (checked for both `Content-Length` and chunked bodies) |
+| `read_timeout` | 30 s | `408` |
 | `keepalive_timeout` | 75 s | idle connection is closed |
 | `handler_timeout` | 30 s | `503`, the handler is cancelled |
 
@@ -210,45 +237,26 @@ from cyengine import App, Limits
 app = App(limits=Limits(max_body_size=10 * 1024 * 1024, handler_timeout=5.0))
 ```
 
-`loadtest/reliability.py` attacks a running server with slowloris, slow readers, fuzzed HTTP, mass disconnects,
-connection floods, a soak test and SIGTERM under load, then reports PASS/FAIL for each check.
+## Limitations
 
-## 🔬 Reproduce the numbers
+CyEngine is a good fit for JSON APIs and microservices where throughput per core matters. It is not a fit yet if
+you need:
 
-```bash
-git clone https://github.com/Typesh1t1337/CyEngine && cd CyEngine
-pip install -e ".[uvloop,pydantic]" fastapi "uvicorn[standard]"
-go install github.com/codesenberg/bombardier@latest
+- **The ASGI ecosystem.** CyEngine is not an ASGI app, so ASGI middleware and servers won't work with it.
+- **WebSockets** or **HTTP/2**.
+- **Streaming responses** or efficient file serving.
 
-python loadtest/app.py --port 8000 &            # CyEngine
-python loadtest/fastapi_app.py --port 8001 &    # FastAPI, same routes
+## Roadmap
 
-python loadtest/run.py --url http://127.0.0.1:8000 --csv cyengine.csv
-python loadtest/run.py --url http://127.0.0.1:8001 --csv fastapi.csv
-```
-
-Run the load generator on other cores or another machine. Otherwise the client competes with the server for CPU
-and you end up measuring bombardier.
-
-## 🤔 Is it for me?
-
-**Yes**, if you're building JSON APIs or microservices and want maximum throughput per core, explicit code you can
-read in an afternoon, and pydantic validation without a framework wrapped around it.
-
-**Not yet**, if you need: the ASGI ecosystem (CyEngine runs its own server and isn't an ASGI app), WebSockets,
-or HTTP/2. These are on the roadmap, and contributions are welcome.
-
-## 🗺️ Roadmap
-
-- [x] OpenAPI schema generation from pydantic models
+- [x] OpenAPI generation from pydantic models
 - [ ] WebSockets
-- [ ] Streaming responses and file serving (`sendfile`)
+- [ ] Streaming responses and `sendfile`
 - [ ] Built-in multi-worker launcher (`--workers N`)
-- [ ] Docs site
+- [ ] Documentation site
 
-Have an idea or a use case? [Open an issue](https://github.com/Typesh1t1337/CyEngine/issues). Feedback shapes the roadmap.
+Ideas and use cases are welcome in [issues](https://github.com/Typesh1t1337/CyEngine/issues).
 
-## 🤝 Contributing
+## Contributing
 
 ```bash
 git clone https://github.com/Typesh1t1337/CyEngine && cd CyEngine
@@ -257,8 +265,9 @@ python setup.py build_ext --inplace   # rebuild after editing .pyx files
 pytest tests -q
 ```
 
-Bug reports, benchmarks on your own hardware and PRs are all welcome.
-If CyEngine saved you some milliseconds, a ⭐ helps other people find it.
+Bug reports, benchmark results from your own hardware and PRs are all welcome.
+
+## Star history
 
 <a href="https://star-history.com/#Typesh1t1337/CyEngine&Date">
   <picture>
@@ -267,6 +276,6 @@ If CyEngine saved you some milliseconds, a ⭐ helps other people find it.
   </picture>
 </a>
 
-## 📄 License
+## License
 
 [MIT](LICENSE) © 2026 Arnur
