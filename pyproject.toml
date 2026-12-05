@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "cyengine"
-version = "0.1.2"
+version = "0.2.0"
 description = "Async HTTP framework for Python with a Cython core"
 readme = "README.md"
 license = "MIT"
